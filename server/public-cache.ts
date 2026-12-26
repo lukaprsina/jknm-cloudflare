@@ -16,7 +16,7 @@ const TAG = "public";
  * Load-bearing even though the response store also holds the rendered page:
  * vinext copies the tags of every `unstable_cache` call onto the page's (or
  * `/sitemap.xml`'s) stored response, and that is how `expire_public` reaches
- * it. A page that reads the database without this silently stops refreshing.
+ * it. A page that reads the database without this lags up to its own `revalidate`.
  */
 export function cached_public<Args extends (string | number)[], Result>(
   key: string,
@@ -27,8 +27,8 @@ export function cached_public<Args extends (string | number)[], Result>(
 }
 
 /**
- * Expires every public page. For Server Actions only: `updateTag` throws
- * elsewhere.
+ * Expires every public page. For Server Actions only: elsewhere `updateTag`
+ * throws, which `resilient` reduces to a log line while the pages stay stale.
  *
  * `updateTag`, never `revalidateTag(tag, "max")`: "max" is
  * stale-while-revalidate, so the request right after a mutation could still

@@ -21,6 +21,7 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
       return guest;
     },
 
+    /** Reports a public change without checking for public bylines: renames are rare, a purge is cheap. */
     async rename_guest(input: { id: number; first_name: string; last_name: string }) {
       const [guest] = await db
         .update(Author)

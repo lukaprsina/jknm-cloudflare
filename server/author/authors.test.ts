@@ -67,7 +67,7 @@ describe("guest authors", () => {
 });
 
 describe("telling the public cache", () => {
-  test("only a changed or removed byline does", async () => {
+  test("renaming or deleting a guest does, adding one or deleting nobody does not", async () => {
     const { authors, public_changed } = await setup();
 
     const guest = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
@@ -79,5 +79,18 @@ describe("telling the public cache", () => {
 
     await authors.delete_guests({ ids: [guest.id] });
     expect(public_changed).toHaveBeenCalledTimes(2);
+  });
+
+  test("a failure there does not lose the rename", async () => {
+    const { authors, public_changed } = await setup();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    public_changed.mockRejectedValue(new Error("cache is down"));
+    const { id } = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
+
+    const renamed = await authors.rename_guest({ id, first_name: "Anja", last_name: "Novak" });
+
+    expect(renamed.first_name).toBe("Anja");
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
   });
 });

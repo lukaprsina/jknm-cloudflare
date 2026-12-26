@@ -92,7 +92,9 @@ What the lifecycle expects from the admin pages:
 - Publishing a revision returns its source, not the draft: leave `/uredi/<draft id>` for the returned id, and redirect a retired draft's URL to its source.
 - Do not offer archive on a revision of an archived article, nor archive or delete on a club page or its revision; the server refuses them.
 - The archive list leaves out an article that has an open revision.
-- Actions pass `expire_public` as `public_changed`. Draft work expires nothing, so an action whose result shows in an admin list calls `refresh()` itself; saving from the editor should not.
+- Actions pass `expire_public` as `public_changed`. Draft work expires nothing, so an action whose result shows in an admin list calls `refresh()` itself (it refreshes the client and purges nothing); saving from the editor should not.
+- Member sync reports `public_changed` when it renames or removes a member.
+- If the cache purge itself fails, vinext answers the action with an error although the change is committed. After a failed publish, reload the article before offering a retry.
 
 ## 7. Search
 

@@ -746,6 +746,20 @@ describe("telling the public cache", () => {
     expect(public_changed).not.toHaveBeenCalled();
   });
 
+  test("happens after the commit, so a page rendered right then is current", async () => {
+    const { db, articles, public_changed } = await setup();
+    const { id } = await publish_new(articles, "Jama");
+    const seen: string[] = [];
+    // Inside the transaction this query would wait for it forever.
+    public_changed.mockImplementation(async () => void seen.push(await status_of(db, id)));
+
+    await articles.archive({ article_id: id });
+    await articles.delete({ article_id: (await publish_new(articles, "Brezno")).id });
+
+    expect(seen[0]).toBe("archived");
+    expect(seen).toHaveLength(3);
+  });
+
   test("a failure there does not lose what was published", async () => {
     const { articles, public_changed } = await setup();
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
