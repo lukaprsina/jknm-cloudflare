@@ -1,6 +1,5 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { eq, getTableColumns } from "drizzle-orm";
-import type { DomainEvent } from "../../lib/cache-policy";
 import { create_test_db, insert_club_page, insert_media } from "../db/test-helpers";
 import { Article, Author, MediaToArticles, users } from "../db/schema";
 import { VERSION_COLUMNS } from "./article-rows";
@@ -9,14 +8,14 @@ import { create_articles } from "./articles";
 async function setup() {
   const db = await create_test_db();
   await db.insert(users).values({ id: "admin", name: "Admin", email: "admin@jknm.si" });
-  const events: DomainEvent[] = [];
-  const articles = create_articles({ db, emit: (event) => void events.push(event) });
-  return { db, events, articles };
+  const public_changed = vi.fn();
+  const articles = create_articles({ db, public_changed });
+  return { db, articles, public_changed };
 }
 
 describe("create", () => {
   test("starts a draft headed by its title, attributed to the actor", async () => {
-    const { articles, events } = await setup();
+    const { articles } = await setup();
 
     const draft = await articles.create({ title: "Nova jama" }, "admin");
 
@@ -27,7 +26,6 @@ describe("create", () => {
       type: "header",
       data: { text: "Nova jama", level: 1 },
     });
-    expect(events).toEqual(["article.created"]);
   });
 });
 
@@ -46,7 +44,7 @@ async function add_authors(db: Db, names: string[]) {
 
 describe("save", () => {
   test("stores title and content, orders authors as given, and leaves the draft undated", async () => {
-    const { db, articles, events } = await setup();
+    const { db, articles } = await setup();
     const [ana, bor] = await add_authors(db, ["Ana", "Bor"]);
     const draft = await articles.create({ title: "Jama" }, "admin");
     const content = { blocks: [{ type: "paragraph", data: { text: "Pozdravljeni" } }] };
@@ -61,7 +59,6 @@ describe("save", () => {
     expect(saved?.content_json).toEqual(content);
     expect(saved?.published_at).toBeNull();
     expect(saved?.articles_to_authors.map((rel) => rel.author.first_name)).toEqual(["Bor", "Ana"]);
-    expect(events).toEqual(["article.created", "article.saved"]);
   });
 
   test("keeps stored content and a picked date when a later save omits them", async () => {
@@ -249,7 +246,7 @@ function slug_pairs(article: { article_slugs: { slug: string; is_primary: boolea
 
 describe("a first publish", () => {
   test("takes the public slug from the title and dates the article", async () => {
-    const { articles, events } = await setup();
+    const { articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
 
     const { article, slug } = await publish(articles, draft.id, "Čudovita jama");
@@ -258,7 +255,6 @@ describe("a first publish", () => {
     expect(article).toMatchObject({ id: draft.id, status: "published", title: "Čudovita jama" });
     expect(slug_pairs(article)).toEqual([["cudovita-jama", true]]);
     expect(article.published_at).toBeInstanceOf(Date);
-    expect(events.at(-1)).toBe("article.published");
   });
 
   test("uses the date picked while it was a draft", async () => {
@@ -348,14 +344,13 @@ describe("slug collisions", () => {
 
 describe("archive and delete", () => {
   test("a published article can be archived once", async () => {
-    const { articles, events } = await setup();
+    const { articles } = await setup();
     const published = await publish_new(articles, "Jama");
 
     const archived = await articles.archive({ article_id: published.id });
 
     expect(archived?.status).toBe("archived");
     expect(archived?.archived_at).toBeInstanceOf(Date);
-    expect(events.at(-1)).toBe("article.archived");
     await expect(articles.archive({ article_id: published.id })).rejects.toThrow(/Cannot archive/);
   });
 
@@ -367,14 +362,13 @@ describe("archive and delete", () => {
   });
 
   test("an article can be deleted once, and deleting is terminal", async () => {
-    const { articles, events } = await setup();
+    const { articles } = await setup();
     const published = await publish_new(articles, "Jama");
 
     const deleted = await articles.delete({ article_id: published.id });
 
     expect(deleted.status).toBe("deleted");
     expect(deleted.deleted_at).toBeInstanceOf(Date);
-    expect(events.at(-1)).toBe("article.deleted");
     await expect(articles.delete({ article_id: published.id })).rejects.toThrow(/Cannot delete/);
     await expect(articles.archive({ article_id: published.id })).rejects.toThrow(/Cannot archive/);
     await expect(revise(articles, published.id)).rejects.toThrow(/Cannot revise/);
@@ -441,7 +435,7 @@ describe("archive and delete", () => {
 
 describe("superseding drafts", () => {
   test("revising a published article copies it into a draft and leaves the source live", async () => {
-    const { db, articles, events } = await setup();
+    const { db, articles } = await setup();
     const [ana] = await add_authors(db, ["Ana"]);
     const draft = await articles.create({ title: "Jama" }, "admin");
     const { article: source } = await articles.publish({
@@ -459,18 +453,16 @@ describe("superseding drafts", () => {
     });
     expect(revision.articles_to_authors.map((rel) => rel.author.first_name)).toEqual(["Ana"]);
     expect(await status_of(db, source.id)).toBe("published");
-    expect(events.at(-1)).toBe("article.superseding_draft_created");
   });
 
   test("a second revision of the same article reuses the open draft", async () => {
-    const { articles, events } = await setup();
+    const { articles } = await setup();
     const source = await publish_new(articles, "Jama");
 
     const first = await revise(articles, source.id);
     const again = await revise(articles, source.id);
 
     expect(again.id).toBe(first.id);
-    expect(events.filter((e) => e === "article.superseding_draft_created")).toHaveLength(1);
   });
 
   test("an article being unarchived stays archived, and cannot be archived again", async () => {
@@ -497,7 +489,7 @@ describe("discard_draft", () => {
   test.each(["published", "archived"] as const)(
     "cancels a revision and leaves its %s source as it was",
     async (status) => {
-      const { db, articles, events } = await setup();
+      const { db, articles } = await setup();
       const source = await publish_new(articles, "Jama");
       if (status === "archived") await articles.archive({ article_id: source.id });
       const before = await row_of(db, source.id);
@@ -507,7 +499,6 @@ describe("discard_draft", () => {
 
       expect(await status_of(db, revision.id)).toBe("deleted");
       expect(await row_of(db, source.id)).toEqual(before);
-      expect(events.at(-1)).toBe("article.draft_discarded");
     },
   );
 
@@ -697,41 +688,88 @@ describe("publishing a revision", () => {
   });
 });
 
-describe("a failing emit", () => {
-  // The change is already committed when `emit` runs, so a cache or search
-  // failure must not make the caller lose the result (a draft id, a slug).
-  async function with_failing_emit() {
-    const { db } = await setup();
-    await db.insert(users).values({ id: "other", name: "Other", email: "other@jknm.si" });
-    return create_articles({
-      db,
-      emit: () => {
-        throw new Error("cache is down");
-      },
-    });
-  }
+describe("telling the public cache", () => {
+  test("publishing changes the public site, a first time and through a revision", async () => {
+    const { articles, public_changed } = await setup();
 
-  test("does not lose the created draft", async () => {
-    const articles = await with_failing_emit();
+    const source = await publish_new(articles, "Jama");
+    expect(public_changed).toHaveBeenCalledTimes(1);
 
-    const draft = await articles.create({ title: "Jama" }, "other");
-
-    expect(draft.title).toBe("Jama");
+    await publish(articles, (await revise(articles, source.id)).id, "Jama");
+    expect(public_changed).toHaveBeenCalledTimes(2);
   });
 
-  test("does not lose a published result or a spawned revision", async () => {
-    const articles = await with_failing_emit();
-    const draft = await articles.create({ title: "Jama" }, "other");
+  test("working on drafts and revisions does not", async () => {
+    const { articles, public_changed } = await setup();
+    const source = await publish_new(articles, "Jama");
+    public_changed.mockClear();
 
-    const { slug, article } = await articles.publish({
-      article_id: draft.id,
-      article: { title: "Jama" },
-      author_ids: [],
+    const draft = await articles.create({ title: "Brezno" }, "admin");
+    const revision = await revise(articles, source.id);
+    for (const { id } of [draft, revision]) {
+      await articles.save({ article_id: id, article: { title: "Novo" }, author_ids: [] });
+    }
+    await articles.discard_draft({ article_id: revision.id });
+
+    expect(public_changed).not.toHaveBeenCalled();
+  });
+
+  test.each(["archive", "delete"] as const)(
+    "%s changes the public site only when the article was public",
+    async (command) => {
+      const { articles, public_changed } = await setup();
+      const direct = await publish_new(articles, "Jama");
+      const revised = await publish_new(articles, "Brezno");
+      const revision = await revise(articles, revised.id);
+      const draft = await articles.create({ title: "Osnutek" }, "admin");
+      public_changed.mockClear();
+
+      await articles[command]({ article_id: draft.id });
+      expect(public_changed).not.toHaveBeenCalled();
+
+      await articles[command]({ article_id: direct.id });
+      expect(public_changed).toHaveBeenCalledTimes(1);
+
+      await articles[command]({ article_id: revision.id });
+      expect(public_changed).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test("deleting an archived article does not", async () => {
+    const { articles, public_changed } = await setup();
+    const { id } = await publish_new(articles, "Jama");
+    await articles.archive({ article_id: id });
+    public_changed.mockClear();
+
+    await articles.delete({ article_id: id });
+
+    expect(public_changed).not.toHaveBeenCalled();
+  });
+
+  test("happens after the commit, so a page rendered right then is current", async () => {
+    const { db, articles, public_changed } = await setup();
+    const { id } = await publish_new(articles, "Jama");
+    const seen: string[] = [];
+    // Inside the transaction this query would wait for it forever.
+    public_changed.mockImplementation(async () => void seen.push(await status_of(db, id)));
+
+    await articles.archive({ article_id: id });
+    await articles.delete({ article_id: (await publish_new(articles, "Brezno")).id });
+
+    expect(seen[0]).toBe("archived");
+    expect(seen).toHaveLength(3);
+  });
+
+  test("a failure there does not lose what was published", async () => {
+    const { articles, public_changed } = await setup();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    public_changed.mockImplementation(() => {
+      throw new Error("cache is down");
     });
-    const revision = await articles.create_superseding_draft({ article_id: article.id }, "other");
 
-    expect(slug).toBe("jama");
-    expect(revision.supersedes_id).toBe(article.id);
+    expect((await publish_new(articles, "Jama")).status).toBe("published");
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
   });
 });
 

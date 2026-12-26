@@ -3,7 +3,7 @@ import { CONTENT_PAGES } from "@/lib/content-pages";
 import { article_path, page_url } from "@/lib/domains";
 import { get_published } from "@/server/published";
 
-// A safety net; publishing purges `/sitemap.xml` through the cache policy.
+// A safety net; the cached read inside is what lets publishing refresh the stored response.
 export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {

@@ -1,26 +1,27 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db";
 import { Author } from "../db/schema";
-import { resilient, type Emit } from "../events";
+import { resilient, type PublicChanged } from "../public-changed";
 
 /**
  * Guest authors. Members are mirrored from the club's Google directory by a
  * separate sync and are never edited here, so every mutation is scoped to
  * `author_type = 'guest'`.
  */
-export function create_authors({ db, emit }: { db: Db; emit: Emit }) {
-  const announce = resilient(emit);
+export function create_authors({ db, public_changed }: { db: Db; public_changed: PublicChanged }) {
+  const announce = resilient(public_changed);
   return {
+    /** Changes nothing public: a new guest has no bylines yet. */
     async add_guest(input: { first_name: string; last_name: string }) {
       const [guest] = await db
         .insert(Author)
         .values({ author_type: "guest", first_name: input.first_name, last_name: input.last_name })
         .returning();
       if (!guest) throw new Error("Guest was not created");
-      await announce("author.inserted");
       return guest;
     },
 
+    /** Reports a public change without checking for public bylines: renames are rare, a purge is cheap. */
     async rename_guest(input: { id: number; first_name: string; last_name: string }) {
       const [guest] = await db
         .update(Author)
@@ -28,7 +29,7 @@ export function create_authors({ db, emit }: { db: Db; emit: Emit }) {
         .where(and(eq(Author.id, input.id), eq(Author.author_type, "guest")))
         .returning();
       if (!guest) throw new Error("Guest author not found");
-      await announce("author.renamed");
+      await announce();
       return guest;
     },
 
@@ -38,7 +39,7 @@ export function create_authors({ db, emit }: { db: Db; emit: Emit }) {
         .delete(Author)
         .where(and(eq(Author.author_type, "guest"), inArray(Author.id, input.ids)))
         .returning();
-      if (deleted.length > 0) await announce("author.deleted");
+      if (deleted.length > 0) await announce();
       return deleted;
     },
   };

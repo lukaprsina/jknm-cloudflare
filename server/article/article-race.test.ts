@@ -9,7 +9,7 @@ describe.skipIf(!POSTGRES_URL)("two admins at once", () => {
   let articles: ReturnType<typeof create_articles>;
   beforeAll(async () => {
     postgres = await create_postgres_db();
-    articles = create_articles({ db: postgres.db, emit: () => {} });
+    articles = create_articles({ db: postgres.db, public_changed: () => {} });
     await postgres.db.insert(users).values({ id: "admin", name: "Admin", email: "admin@jknm.si" });
   });
   afterAll(() => postgres?.drop());

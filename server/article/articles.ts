@@ -1,7 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { Db, DbTransaction } from "../db";
 import { Article, ArticlesToAuthors, type ArticleContentType } from "../db/schema";
-import { resilient, type Emit } from "../events";
+import { resilient, type PublicChanged } from "../public-changed";
 import {
   find_article_with_relations,
   found,
@@ -156,11 +156,11 @@ async function write_version(
  * slugs and `legacy_id` never move. A revision is a draft beside it, and
  * publishing the revision writes its version into the article's row.
  */
-export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
-  const announce = resilient(emit);
+export function create_articles({ db, public_changed }: { db: Db; public_changed: PublicChanged }) {
+  const announce = resilient(public_changed);
   return {
     async create(input: { title: string }, actor_id: string) {
-      const created = one(
+      return one(
         await db
           .insert(Article)
           .values({
@@ -173,8 +173,6 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
           })
           .returning(),
       );
-      await announce("article.created");
-      return created;
     },
 
     /**
@@ -183,14 +181,12 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
      * is picked the draft has none.
      */
     async save(input: EditInput) {
-      const saved = await db.transaction(async (tx) => {
+      return db.transaction(async (tx) => {
         const { article: draft } = await lock_with_source(tx, input.article_id);
         assert_can("save", draft);
         await write_version(tx, draft.id, await edited_version(tx, draft, input));
         return find_article_with_relations(tx, eq(Article.id, draft.id));
       });
-      await announce("article.saved");
-      return saved;
     },
 
     /**
@@ -220,21 +216,24 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
         );
         return { article, slug };
       });
-      await announce("article.published");
+      await announce();
       return result;
     },
 
     /** Hides an article, closing its open revision. On a revision, archives its source. */
     async archive(input: { article_id: string }) {
-      const archived = await db.transaction(async (tx) => {
+      const { archived, was_public } = await db.transaction(async (tx) => {
         const target = await lock_to_take_down(tx, input.article_id, "archive");
         await tx
           .update(Article)
           .set({ status: "archived", archived_at: new Date() })
           .where(eq(Article.id, target.id));
-        return find_article_with_relations(tx, eq(Article.id, target.id));
+        return {
+          archived: await find_article_with_relations(tx, eq(Article.id, target.id)),
+          was_public: target.status === "published",
+        };
       });
-      await announce("article.archived");
+      if (was_public) await announce();
       return archived;
     },
 
@@ -244,19 +243,26 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
      * revision, use `discard_draft`.
      */
     async delete(input: { article_id: string }) {
-      const deleted = await db.transaction(async (tx) => {
+      const { deleted, was_public } = await db.transaction(async (tx) => {
         const target = await lock_to_take_down(tx, input.article_id, "delete");
-        return one(
-          await tx.update(Article).set(deleted_now()).where(eq(Article.id, target.id)).returning(),
-        );
+        return {
+          deleted: one(
+            await tx
+              .update(Article)
+              .set(deleted_now())
+              .where(eq(Article.id, target.id))
+              .returning(),
+          ),
+          was_public: target.status === "published",
+        };
       });
-      await announce("article.deleted");
+      if (was_public) await announce();
       return deleted;
     },
 
     /** Cancels a revision. Its source was never touched, so there is nothing to restore. */
     async discard_draft(input: { article_id: string }) {
-      const discarded = await db.transaction(async (tx) => {
+      return db.transaction(async (tx) => {
         const { article: draft, source } = await lock_with_source(tx, input.article_id);
         assert_can("discard", draft);
         if (!source) {
@@ -266,8 +272,6 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
           await tx.update(Article).set(deleted_now()).where(eq(Article.id, draft.id)).returning(),
         );
       });
-      await announce("article.draft_discarded");
-      return discarded;
     },
 
     /**
@@ -276,7 +280,7 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
      * a draft is open returns that draft.
      */
     async create_superseding_draft(input: { article_id: string }, actor_id: string) {
-      const { draft_id, is_new } = await db.transaction(async (tx) => {
+      const draft_id = await db.transaction(async (tx) => {
         const source = await lock(tx, input.article_id);
         assert_can("revise", source);
 
@@ -284,7 +288,7 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
           where: open_revision_of(source.id),
           columns: { id: true },
         });
-        if (open_draft) return { draft_id: open_draft.id, is_new: false };
+        if (open_draft) return open_draft.id;
 
         const draft = one(
           await tx
@@ -298,10 +302,9 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
             .returning({ id: Article.id }),
         );
         await write_version(tx, draft.id, await stored_version(tx, source));
-        return { draft_id: draft.id, is_new: true };
+        return draft.id;
       });
 
-      if (is_new) await announce("article.superseding_draft_created");
       return found(await find_article_with_relations(db, eq(Article.id, draft_id)), "Draft");
     },
   };
