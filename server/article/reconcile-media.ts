@@ -1,8 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { linked_media_id } from "../../lib/media-url";
 import type { DbTransaction } from "../db";
 import { Media, MediaToArticles, type ArticleContentType } from "../db/schema";
-import { media_urls_in_content } from "./content-media";
+import { media_ids_used } from "./content-media";
 
 /**
  * Makes `media_to_articles` mirror the media an article uses: what its content
@@ -19,12 +18,7 @@ export async function reconcile_media_to_articles(
   content: ArticleContentType | null | undefined,
   thumbnail_media_id: string | null,
 ) {
-  const wanted = new Set(
-    media_urls_in_content(content)
-      .map(linked_media_id)
-      .filter((id) => id !== null),
-  );
-  if (thumbnail_media_id) wanted.add(thumbnail_media_id);
+  const wanted = media_ids_used(content, thumbnail_media_id);
 
   const existing = new Set(
     wanted.size === 0

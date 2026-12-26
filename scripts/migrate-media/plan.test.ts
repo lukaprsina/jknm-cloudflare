@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { natural_size, select_media, unlinked_media } from "./plan";
+import {
+  may_rebuild,
+  missing_media,
+  natural_size,
+  plan_thumbnail,
+  select_media,
+  unlinked_media,
+} from "./plan";
 
 const row = (id: string) => ({ id });
 
@@ -45,6 +52,103 @@ describe("natural_size", () => {
         width: 270,
         height: 480,
       });
+    }
+  });
+});
+
+describe("missing_media", () => {
+  const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
+  const url = (n: number) => `https://gradivo.jknm.org/${id(n)}/original.jpg`;
+
+  it("lists what live articles embed, link or show as thumbnail but the manifest lacks", () => {
+    const content = {
+      blocks: [
+        { type: "image", data: { file: { url: url(1) } } },
+        { type: "image", data: { file: { url: url(2) } } },
+        { type: "paragraph", data: { text: `<a href="${url(3)}">pdf</a>` } },
+        {
+          type: "paragraph",
+          data: {
+            text: `https://gradivo.jknm.org/cdn-cgi/image/width=9/${id(4)}/original.jpg`,
+          },
+        },
+      ],
+    };
+    const articles = [
+      { id: "live", deleted_at: null, content, thumbnail_media_id: id(5) },
+      { id: "gone", deleted_at: new Date(), content, thumbnail_media_id: id(6) },
+    ];
+    expect(missing_media(articles, new Set([id(1)]))).toEqual(
+      [2, 3, 4, 5].map((n) => ({ article_id: "live", media_id: id(n) })),
+    );
+  });
+});
+
+describe("plan_thumbnail", () => {
+  const stored = { x: 1, y: 2, width: 30, height: 40 };
+  const row = { thumbnail_media_id: "old", crop: stored, custom_file: false };
+  const mapping = { source_media_id: "source", rect_pct: [-1, 10.004, 50, 95] };
+
+  it("turns a mapped thumbnail into its source image plus the clamped crop", () => {
+    expect(plan_thumbnail({ ...row, audited_id: "old", mapping })).toEqual({
+      kind: "mapped",
+      thumbnail_media_id: "source",
+      crop: { x: 0, y: 10, width: 49, height: 90 },
+    });
+  });
+
+  it("does not crop a pre-cropped file twice", () => {
+    expect(plan_thumbnail({ ...row, audited_id: "old", decision: "keep" })).toEqual({
+      kind: "kept as is",
+      thumbnail_media_id: "old",
+      crop: null,
+    });
+    expect(plan_thumbnail({ ...row, custom_file: true })).toEqual({
+      kind: "other, custom file",
+      thumbnail_media_id: "old",
+      crop: null,
+    });
+  });
+
+  it("keeps the stored crop of a thumbnail the audit never saw", () => {
+    expect(plan_thumbnail(row)).toEqual({
+      kind: "other",
+      thumbnail_media_id: "old",
+      crop: stored,
+    });
+  });
+
+  it("keeps a thumbnail changed since the audit, and says so", () => {
+    for (const audit of [{ mapping }, { decision: "keep" }]) {
+      expect(
+        plan_thumbnail({ ...row, custom_file: true, audited_id: "earlier", ...audit }),
+      ).toEqual({
+        kind: "changed since audit",
+        thumbnail_media_id: "old",
+        crop: null,
+      });
+    }
+  });
+});
+
+describe("may_rebuild", () => {
+  const remote = { user: "postgres.abc", host: "pooler.example.com", database: "postgres" };
+
+  it("allows a local database", () => {
+    for (const host of ["localhost", "127.0.0.1"]) {
+      expect(may_rebuild({ ...remote, host }, undefined)).toBe(true);
+    }
+  });
+
+  it("allows a remote one only when user, host and database are all named", () => {
+    expect(may_rebuild(remote, "postgres.abc@pooler.example.com/postgres")).toBe(true);
+    for (const allowed of [
+      undefined,
+      "pooler.example.com",
+      "postgres.other@pooler.example.com/postgres",
+      "postgres.abc@pooler.example.com/copy",
+    ]) {
+      expect(may_rebuild(remote, allowed)).toBe(false);
     }
   });
 });

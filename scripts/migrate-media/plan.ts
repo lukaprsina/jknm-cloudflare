@@ -1,3 +1,5 @@
+import { MEDIA_ORIGIN, type Crop } from "../../lib/media-url";
+
 /** Why a media row is not migrated. */
 export type DropReason = "replaced thumbnail" | "unused";
 
@@ -48,4 +50,100 @@ export function natural_size({
   orientation?: number;
 }) {
   return orientation >= 5 ? { width: height, height: width } : { width, height };
+}
+
+/** `react-image-crop` percent rectangle, clamped to the image. */
+function clamp_crop([x, y, width, height]: number[]): Crop {
+  const left = Math.max(0, x);
+  const top = Math.max(0, y);
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return {
+    x: round(left),
+    y: round(top),
+    width: round(Math.min(100, x + width) - left),
+    height: round(Math.min(100, y + height) - top),
+  };
+}
+
+/**
+ * An article's thumbnail in the new database. The audit's verdict applies only
+ * to the file it looked at (`audited_id`): a thumbnail changed since then is
+ * newer work and is kept.
+ */
+export function plan_thumbnail({
+  thumbnail_media_id,
+  crop,
+  custom_file,
+  audited_id,
+  mapping,
+  decision,
+}: {
+  thumbnail_media_id: string;
+  crop: Crop | null;
+  /** The old `uploaded_custom_thumbnail`: the file is already cropped. */
+  custom_file: boolean;
+  audited_id?: string;
+  mapping?: { source_media_id: string; rect_pct: number[] };
+  decision?: string;
+}) {
+  const stale = audited_id !== undefined && audited_id !== thumbnail_media_id;
+  if (!stale && mapping) {
+    return {
+      kind: "mapped",
+      thumbnail_media_id: mapping.source_media_id,
+      crop: clamp_crop(mapping.rect_pct),
+    };
+  }
+  const pre_cropped = custom_file || (!stale && decision === "keep");
+  const kind = stale
+    ? "changed since audit"
+    : decision === "keep"
+      ? "kept as is"
+      : custom_file
+        ? "other, custom file"
+        : "other";
+  return { kind, thumbnail_media_id, crop: pre_cropped ? null : crop };
+}
+
+/** Every media id anywhere in a stored link, whatever the rest of its path says. */
+const REFERENCE = new RegExp(
+  `${new URL(MEDIA_ORIGIN).host.replace(/\./g, "\\.")}/(?:[^"'\\s\\\\]*?/)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/`,
+  "g",
+);
+
+/**
+ * What articles that are not deleted reference, in content or as thumbnail, but
+ * is not being migrated: each would be a broken image or link.
+ */
+export function missing_media(
+  articles: {
+    id: string;
+    deleted_at: unknown;
+    content: unknown;
+    thumbnail_media_id: string | null;
+  }[],
+  migrated: Set<string>,
+) {
+  return articles
+    .filter(({ deleted_at }) => deleted_at === null)
+    .flatMap(({ id, content, thumbnail_media_id }) => {
+      const referenced = new Set(
+        [...JSON.stringify(content ?? null).matchAll(REFERENCE)].map((match) => match[1]),
+      );
+      if (thumbnail_media_id) referenced.add(thumbnail_media_id);
+      return [...referenced]
+        .filter((media_id) => !migrated.has(media_id))
+        .map((media_id) => ({ article_id: id, media_id }));
+    });
+}
+
+/**
+ * `build-db.ts` drops tables. A remote database must be named in full
+ * (`user@host/database`): Supabase projects share pooler hosts.
+ */
+export function may_rebuild(
+  { user, host, database }: { user?: string; host: string; database?: string },
+  allowed: string | undefined,
+) {
+  return ["localhost", "127.0.0.1"].includes(host) || allowed === `${user}@${host}/${database}`;
 }
