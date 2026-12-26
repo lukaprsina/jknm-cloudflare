@@ -193,6 +193,8 @@ for (const { id, thumbnail_media_id, crop } of planned) {
       thumbnail_y: crop?.y ?? null,
       thumbnail_width: crop?.width ?? null,
       thumbnail_height: crop?.height ?? null,
+      // Not an edit: keep the date, which the article's metadata shows as modified.
+      updated_at: sql`${schema.Article.updated_at}`,
     })
     .where(sql`${schema.Article.id} = ${id}`);
 }
