@@ -32,7 +32,7 @@ Copy `server/article/*`, `server/author/*` (no Google sync), `lib/cache-policy.t
 - Not ported: Algolia, `get-article` (step 4), `sync_members` and its diff (step 6), the zod validators (step 3, action layer), slug-request resolution and visibility (step 4).
 - TanStack Query is dropped; `cache-policy` has no `query_keys`.
 - `title_to_slug` is pinned to production by `lib/title-to-slug.golden.json` (published titles and their stored slugs, captured 2026-11-02). Known gaps against the old function, on input real titles do not contain: numeric and named HTML entities, and `<script>`-style or malformed tags. Fix when step 4 picks the HTML sanitizer, and let slug, meta title and TOC share one `strip_html_to_text`.
-- Not tested here: `FOR UPDATE` contention on supersede-publish (pglite has one connection) and the real `updateTag` adapter. Both belong to a deployed check.
+- Not tested here: `FOR UPDATE` contention on an article (pglite has one connection) and the real `updateTag` adapter. Both belong to a deployed check.
 
 ## 3. Auth
 
@@ -85,7 +85,13 @@ Layout/nav/footer, homepage keyset feed, `/novica/<slug>`, static pages, robots/
 
 `/uredi` with a Tiptap editor (ADR-0002), the conversion of existing `content_json`, lifecycle actions, `/preveri`, `/avtorji`, member sync (`fetch` + `jose`, ready). Upload contract from step 5: the editor resizes to at most 1600 px and re-encodes in the browser (drops EXIF and GPS), then `PUT /api/media?filename=&type=&sha256=&thumbhash=` with the raw bytes; `sha256` is of the bytes sent, and the thumbhash is of the re-encoded image. Cards use a 16:9 crop UI on `react-image-crop`.
 
-Backfill `better-result` into `server/article/lifecycle-rules` here, when the first caller exists: one `RuleViolation` tagged error (`rule` field, `message`), mapped to `code: "rule"` by `action`. Leave `one` / `found` / `find_source` as throws (invariants, not expected failures).
+Backfill `better-result` into `server/article/articles.ts` here, when the first caller exists: one `RuleViolation` tagged error (`rule` field, `message`), mapped to `code: "rule"` by `action`. Throw it inside the transaction, since a returned error would commit. Leave `one` / `found` as throws (invariants, not expected failures).
+
+What the lifecycle expects from the admin pages:
+
+- Publishing a revision returns its source, not the draft: leave `/uredi/<draft id>` for the returned id, and redirect a retired draft's URL to its source.
+- Do not offer archive on a revision of an archived article, nor archive or delete on a club page or its revision; the server refuses them.
+- The archive list leaves out an article that has an open revision.
 
 ## 7. Search
 

@@ -237,6 +237,7 @@ export const Article = pgTable(
     thumbnail_y: real("thumbnail_y"),
     thumbnail_width: real("thumbnail_width"),
     thumbnail_height: real("thumbnail_height"),
+    /** The article a revision revises; kept once the revision is closed. */
     supersedes_id: uuid("supersedes_id").references((): AnyPgColumn => Article.id),
     created_by: varchar("created_by", { length: 255 }).references(() => users.id),
     created_at: timestamp("created_at", { withTimezone: true })
@@ -257,6 +258,10 @@ export const Article = pgTable(
       articles.status,
       articles.published_year,
     ),
+    /** An article has at most one open revision. */
+    one_open_revision: uniqueIndex("articles_one_open_revision_idx")
+      .on(articles.supersedes_id)
+      .where(sql`${articles.status} = 'draft'`),
     /** Feed order and the card date rely on this; drafts are the only undated rows. */
     published_has_date: check(
       "published_has_date",

@@ -137,6 +137,29 @@ export function missing_media(
     });
 }
 
+/**
+ * Open revisions the lifecycle cannot work with. A person has to decide what
+ * happens to each. The schema allows one open revision per article, and the old
+ * site's unarchive deleted the article as soon as its revision was opened, so
+ * publishing or discarding that revision has nothing to go back to.
+ */
+export function revision_problems(
+  articles: { id: string; status: string; supersedes_id: string | null }[],
+) {
+  const status_of = new Map(articles.map(({ id, status }) => [id, status]));
+  const open_by_source = new Map<string, string[]>();
+  for (const { id, status, supersedes_id } of articles) {
+    if (status !== "draft" || !supersedes_id) continue;
+    open_by_source.set(supersedes_id, [...(open_by_source.get(supersedes_id) ?? []), id]);
+  }
+  return [...open_by_source].flatMap(([source, open]) => [
+    ...(status_of.get(source) === "deleted"
+      ? open.map((id) => `  ${id}: its source ${source} is deleted`)
+      : []),
+    ...(open.length > 1 ? [`  ${source}: more than one open revision (${open.join(", ")})`] : []),
+  ]);
+}
+
 /** How `ALLOW_REMOTE_DB` names a database. */
 export function database_name({
   user,
