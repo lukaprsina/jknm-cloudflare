@@ -17,34 +17,38 @@ type AllowedType = keyof typeof ALLOWED_TYPES;
 const OLE = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 const ZIP = "PK\x03\x04";
 
+/** One of `any_of` must appear within the first `read` bytes. */
+interface Signature {
+  any_of: string[];
+  read: number;
+}
+
+const OLD_OFFICE: Signature = { any_of: [OLE], read: OLE.length };
+/** A password turns the zip into an OLE container. */
+const NEW_OFFICE: Signature = { any_of: [ZIP, OLE], read: OLE.length };
+
 /**
  * The bytes a file of each non-image type must carry; images are checked by
  * Cloudflare instead. PDF readers accept a header anywhere in the first 1024 bytes.
  */
-const SIGNATURES: Record<
-  Exclude<AllowedType, `image/${string}`>,
-  { bytes: string; within: number }
-> = {
-  "application/pdf": { bytes: "%PDF-", within: 1024 },
-  "application/msword": { bytes: OLE, within: OLE.length },
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
-    bytes: ZIP,
-    within: ZIP.length,
-  },
-  "application/vnd.ms-excel": { bytes: OLE, within: OLE.length },
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
-    bytes: ZIP,
-    within: ZIP.length,
-  },
+const SIGNATURES: Record<Exclude<AllowedType, `image/${string}`>, Signature> = {
+  "application/pdf": { any_of: ["%PDF-"], read: 1024 },
+  "application/msword": OLD_OFFICE,
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": NEW_OFFICE,
+  "application/vnd.ms-excel": OLD_OFFICE,
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": NEW_OFFICE,
 };
 
 /** How much of a non-image file to read, and whether that much looks like its type. */
 export function signature_of(content_type: string) {
-  const { bytes, within } = SIGNATURES[content_type as keyof typeof SIGNATURES];
+  const { any_of, read } = SIGNATURES[content_type as keyof typeof SIGNATURES];
   return {
-    length: within,
-    // latin1 maps each byte to one character, so binary signatures compare as strings.
-    matches: (head: Uint8Array) => String.fromCharCode(...head.subarray(0, within)).includes(bytes),
+    read,
+    matches: (head: Uint8Array) => {
+      // latin1 maps each byte to one character, so binary signatures compare as strings.
+      const text = String.fromCharCode(...head.subarray(0, read));
+      return any_of.some((signature) => text.includes(signature));
+    },
   };
 }
 

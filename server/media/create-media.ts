@@ -73,7 +73,7 @@ export function create_media({
   /** A file that is not an image must still look like its type: dedupe would keep a wrong one. */
   async function is_its_type(key: string, content_type: string) {
     const signature = signature_of(content_type);
-    return signature.matches(await head_of(await read_back(key), signature.length));
+    return signature.matches(await head_of(await read_back(key), signature.read));
   }
 
   /** An image must be the format it claims; its size comes from Cloudflare, not the client. */

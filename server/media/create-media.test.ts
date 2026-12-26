@@ -170,6 +170,17 @@ describe("ingest of files that are not images", () => {
     expect(await ingest(bytes, as_pdf)).toMatchObject({ ok: true });
   });
 
+  test("a password-protected docx or xlsx is an OLE container, and still accepted", async () => {
+    const ole = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+    for (const [content_type, ext] of [
+      ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+      ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+    ] as const) {
+      const bytes = new Uint8Array([...ole, ...new TextEncoder().encode(ext)]);
+      expect(await ingest(bytes, { content_type, ext })).toMatchObject({ ok: true });
+    }
+  });
+
   test("Office files are recognised by their container", async () => {
     const zip = [0x50, 0x4b, 0x03, 0x04, 0x14, 0x00];
     const ole = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
