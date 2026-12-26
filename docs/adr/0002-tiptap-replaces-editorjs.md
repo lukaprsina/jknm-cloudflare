@@ -11,4 +11,4 @@ The old site edits articles in EditorJS and stores its block list in `content_js
 
 - Everything that reads `content_json` moves to the new shape: the public renderer, excerpt, gallery, media URL handling and reconciliation.
 - Every block type in `lib/stored-block.ts` needs a node and a conversion, and the conversion must be checked against all production content.
-- The Vercel site reads the EditorJS shape, so stored content cannot be converted in place while it is still serving.
+- Conversion is part of building the new database from a dump at cutover. The Vercel site's database keeps the EditorJS shape.
