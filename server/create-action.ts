@@ -52,10 +52,10 @@ type Handler<S extends z.ZodType, T> = (input: z.output<S>, session: Session) =>
 /**
  * Session gate, then zod parse, then the business function. Business
  * functions are tested directly, not through their actions. Deliberately
- * knows nothing about events or cache tags: lifecycle code emits domain
- * events (`create_articles({ db, emit })`), and wiring `emit` to the
- * invalidation policy belongs to the step that first needs it. Domain rule
- * violations become `code: "rule"` with step 6.
+ * knows nothing about the cache: the business function says when the public
+ * site changed (`create_articles({ db, public_changed })`), and its caller
+ * passes `expire_public`. Domain rule violations become `code: "rule"` with
+ * step 6.
  */
 export function create_action(read_session: () => Promise<Session | null>) {
   return <S extends z.ZodType, T>(schema: S, handler: Handler<S, T>) =>

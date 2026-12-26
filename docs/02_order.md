@@ -28,9 +28,9 @@ Copy `server/article/*`, `server/author/*` (no Google sync), `lib/cache-policy.t
 
 **Done (branch `port/domain-core`):** rewritten, not copied; the code and tests are the spec. Decisions the code does not show:
 
-- Seams are `create_articles({ db, emit })` and `create_authors({ db, emit })`. Search (step 7) hangs off `emit`, so lifecycle code never learns about it.
+- Seams are `create_articles({ db, public_changed })` and `create_authors({ db, public_changed })`. Search (step 7) hangs off `public_changed`, so lifecycle code never learns about it.
 - Not ported: Algolia, `get-article` (step 4), `sync_members` and its diff (step 6), the zod validators (step 3, action layer), slug-request resolution and visibility (step 4).
-- TanStack Query is dropped; `cache-policy` has no `query_keys`.
+- TanStack Query is dropped. `lib/cache-policy.ts` was ported, then replaced by `server/public-cache.ts`: one tag, expired on any public change.
 - `title_to_slug` is pinned to production by `lib/title-to-slug.golden.json` (published titles and their stored slugs, captured 2026-11-02). Known gaps against the old function, on input real titles do not contain: numeric and named HTML entities, and `<script>`-style or malformed tags. Fix when step 4 picks the HTML sanitizer, and let slug, meta title and TOC share one `strip_html_to_text`.
 - Not tested here: the real `updateTag` adapter, which belongs to a deployed check. Lock contention needs two connections, which pglite lacks: `article-race.test.ts` and `sweep-race.test.ts` run against a real Postgres (see `server/db/postgres-test-db.ts`).
 
@@ -92,6 +92,7 @@ What the lifecycle expects from the admin pages:
 - Publishing a revision returns its source, not the draft: leave `/uredi/<draft id>` for the returned id, and redirect a retired draft's URL to its source.
 - Do not offer archive on a revision of an archived article, nor archive or delete on a club page or its revision; the server refuses them.
 - The archive list leaves out an article that has an open revision.
+- Actions pass `expire_public` as `public_changed`. Draft work expires nothing, so an action whose result shows in an admin list calls `refresh()` itself; saving from the editor should not.
 
 ## 7. Search
 

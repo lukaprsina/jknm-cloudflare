@@ -12,8 +12,8 @@ Domain vocabulary for the JKNM (Jamarski klub Novo mesto) news site: articles, t
 - **Slug**: an article's public URL segment, held apart from the article row so renames can leave a redirect behind. One slug is primary. Collisions are resolved by suffixing; the club pages' slugs are reserved.
 - **Reconciliation**: deriving which media an article uses by re-reading its `content_json` on every save, rather than tracking links at upload time; its thumbnail counts as used too. Uploads never carry an article id.
 - **Article kind**: `article` (news, the default) or `content` (one of the five fixed evergreen club pages `/klub`, `/publiciranje`, `/raziskovanje`, `/varstvo`, `/zgodovina`). Content-kind articles are not news events: no byline treatment, and excluded from literal news listings (sitemap, homepage feed, `/preveri`). They can be revised but not archived or deleted, and their slug never changes.
-- **Published set**: the articles visible to the public. Events that change membership of it also change the homepage feed, the archive and the sitemap.
-- **Domain event**: what happened (`article.published`, `author.renamed`, ...). Mutations emit one and never name cache tags or paths. A single pure policy maps each event to the invalidations it causes.
+- **Published set**: the articles visible to the public. The homepage feed, the archive and the sitemap list it.
+- **Public change**: a mutation that alters what visitors can see: the published set, the version of an article in it, or a byline. Work on drafts and revisions is not one. Mutations report it and never name cache tags or paths; it expires every public page at once.
 - **Author**: a byline entry on an article, either a club `member` or a `guest`.
 - **Lightbox**: the full-screen overlay that shows one article image at a time, with its caption. Opened by clicking an image in an article.
 - **Gallery**: the ordered set of an article's images that one lightbox steps through. Not a separate content type; it is derived from the article's image blocks.

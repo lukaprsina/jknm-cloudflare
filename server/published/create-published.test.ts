@@ -9,7 +9,7 @@ import { create_published, type FeedCursor } from "./create-published";
 async function setup() {
   const db = await create_test_db();
   await db.insert(users).values({ id: "admin", name: "Admin", email: "admin@jknm.si" });
-  const articles = create_articles({ db, emit: () => {} });
+  const articles = create_articles({ db, public_changed: () => {} });
   return { db, articles, published: create_published({ db }) };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
