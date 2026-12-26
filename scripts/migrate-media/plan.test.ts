@@ -4,6 +4,7 @@ import {
   missing_media,
   natural_size,
   plan_thumbnail,
+  revision_problems,
   select_media,
   unlinked_media,
 } from "./plan";
@@ -150,5 +151,44 @@ describe("may_rebuild", () => {
     ]) {
       expect(may_rebuild(remote, allowed)).toBe(false);
     }
+  });
+});
+
+describe("revision_problems", () => {
+  const row = (id: string, status: string, supersedes_id: string | null = null) => ({
+    id,
+    status,
+    supersedes_id,
+  });
+
+  it("accepts standalone drafts, one open revision per article, and closed ones", () => {
+    const articles = [
+      row("draft", "draft"),
+      row("live", "published"),
+      row("live-open", "draft", "live"),
+      row("live-closed", "deleted", "live"),
+      row("hidden", "archived"),
+      row("hidden-open", "draft", "hidden"),
+      // The old publish made the revision the live row and deleted its source.
+      row("old", "deleted"),
+      row("old-published", "published", "old"),
+    ];
+
+    expect(revision_problems(articles)).toEqual([]);
+  });
+
+  it("names an open revision of a deleted article, and a second open one", () => {
+    const articles = [
+      row("gone", "deleted"),
+      row("orphan", "draft", "gone"),
+      row("live", "published"),
+      row("one", "draft", "live"),
+      row("two", "draft", "live"),
+    ];
+
+    expect(revision_problems(articles)).toEqual([
+      "  orphan: its source gone is deleted",
+      "  live: more than one open revision (one, two)",
+    ]);
   });
 });

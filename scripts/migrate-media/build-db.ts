@@ -10,6 +10,7 @@
  *    (no crop, or `trim` would crop twice), one changed since the audit stays as
  *    it is now, one whose row was not migrated becomes null (deleted articles only)
  *  - articles that are not deleted must not reference a file left behind
+ *  - no open revision may have a deleted source, and no article two open revisions
  *  - `media_to_articles` is rebuilt for every article, and must link every new media row
  *  - the schema must end up with nothing left for `push` to change
  *
@@ -26,7 +27,14 @@ import { reconcile_media_to_articles } from "../../server/article/reconcile-medi
 import * as schema from "../../server/db/schema";
 import { object_key } from "../../lib/media-url";
 import { AUDIT_DIR, STAGING_DIR, type ManifestEntry } from "./config";
-import { database_name, may_rebuild, missing_media, plan_thumbnail, unlinked_media } from "./plan";
+import {
+  database_name,
+  may_rebuild,
+  missing_media,
+  plan_thumbnail,
+  revision_problems,
+  unlinked_media,
+} from "./plan";
 
 const database_url = process.env.DATABASE_URL;
 if (!database_url) throw new Error("Missing DATABASE_URL");
@@ -96,6 +104,7 @@ for (const entry of manifest) {
 const articles = await rows<{
   id: string;
   status: string;
+  supersedes_id: string | null;
   deleted_at: Date | null;
   content: schema.ArticleContentType | null;
   thumbnail_media_id: string | null;
@@ -104,7 +113,7 @@ const articles = await rows<{
   thumbnail_width: number | null;
   thumbnail_height: number | null;
   uploaded_custom_thumbnail: boolean | null;
-}>(sql`select id, status, deleted_at, content_json as content, thumbnail_media_id,
+}>(sql`select id, status, supersedes_id, deleted_at, content_json as content, thumbnail_media_id,
          thumbnail_x, thumbnail_y, thumbnail_width, thumbnail_height, uploaded_custom_thumbnail
     from articles`);
 
@@ -148,7 +157,11 @@ const linked = new Set(
 );
 const missing = missing_media(planned, migrated);
 const unlinked = unlinked_media(manifest, linked);
+const revisions = revision_problems(articles);
 const problems = [
+  ...(revisions.length > 0
+    ? ["open revisions that must be resolved by hand first:", ...revisions]
+    : []),
   ...(lost.length > 0 ? [`${lost.length} articles would lose their thumbnail:`, ...lost] : []),
   ...(missing.length > 0
     ? [

@@ -50,3 +50,18 @@ export async function insert_media(
     .returning();
   return { ...media!, url: `https://gradivo.jknm.org/${id}/original.${media!.ext}` };
 }
+
+/** The club pages come from the migration; nothing in the app creates one. */
+export async function insert_club_page(
+  db: Db,
+  slug: string,
+  title: string,
+  status: "published" | "archived" | "deleted" = "published",
+) {
+  const [page] = await db
+    .insert(schema.Article)
+    .values({ title, status, article_kind: "content", published_at: new Date() })
+    .returning();
+  await db.insert(schema.ArticleSlug).values({ article_id: page!.id, slug, is_primary: true });
+  return page!;
+}

@@ -23,18 +23,13 @@ export const CACHE_TAGS = [
 export type CacheTag = (typeof CACHE_TAGS)[number];
 
 /**
- * What happened, in the vocabulary of `GLOSSARY.md`. One action can emit one of
- * several events: unarchiving retires the archived source (`article.unarchived`),
- * while a revision of a published article leaves it live
- * (`article.superseding_draft_created`).
+ * What happened, in the vocabulary of `GLOSSARY.md`.
  */
 export const DOMAIN_EVENTS = [
   "article.created",
   "article.saved",
-  "article.live_saved",
   "article.published",
   "article.archived",
-  "article.unarchived",
   "article.deleted",
   "article.draft_discarded",
   "article.superseding_draft_created",
@@ -61,6 +56,9 @@ const PUBLISHED_SET_CHANGED: Invalidations = {
 
 const DRAFTS_ONLY: Invalidations = { tags: ["drafts"], paths: PATHS };
 
+/** The archive leaves out an article while it has an open revision; nothing public changes. */
+const REVISIONS_CHANGED: Invalidations = { tags: ["drafts", "archive"], paths: PATHS };
+
 // `article` is included because an article page embeds its authors' names for
 // the byline; renaming or deleting an author would otherwise leave stale bylines.
 const AUTHORS_CHANGED: Invalidations = { tags: ["authors", "article"], paths: PATHS };
@@ -68,17 +66,8 @@ const AUTHORS_CHANGED: Invalidations = { tags: ["authors", "article"], paths: PA
 const INVALIDATIONS: Record<DomainEvent, Invalidations> = {
   "article.created": DRAFTS_ONLY,
   "article.saved": DRAFTS_ONLY,
-  "article.draft_discarded": DRAFTS_ONLY,
-  // The source stays live and untouched until the draft is published.
-  "article.superseding_draft_created": DRAFTS_ONLY,
-  // The archived source is retired as the draft is spawned: the archive listing
-  // and `/preveri` (everything ever public, archived included) change. No public
-  // page does: an archived article was already hidden and a hidden slug is never
-  // cached, so the `article` tag is not needed. Nor is the homepage feed.
-  "article.unarchived": { tags: ["drafts", "archive", "all-published"], paths: PATHS },
-  // A plain save of a published article (a retitle mints a new primary slug)
-  // changes what the public sees, unlike a draft save.
-  "article.live_saved": PUBLISHED_SET_CHANGED,
+  "article.draft_discarded": REVISIONS_CHANGED,
+  "article.superseding_draft_created": REVISIONS_CHANGED,
   "article.published": PUBLISHED_SET_CHANGED,
   "article.archived": PUBLISHED_SET_CHANGED,
   "article.deleted": PUBLISHED_SET_CHANGED,

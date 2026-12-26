@@ -3,15 +3,15 @@
 Domain vocabulary for the JKNM (Jamarski klub Novo mesto) news site: articles, their lifecycle, and the admin who edits them. Vocabulary only. Implementation lives in the code, which is the spec.
 
 - **Article status**: one of `draft` / `published` / `archived` / `deleted`. `archived` covers both "hide a mistake" and "archive something stale". Archived and deleted articles 404 on public routes, for everyone (ADR-0001); an admin previews them in the editor. `deleted` is terminal.
-- **Standalone draft**: a `draft` with no `supersedes_id`. Never been published; archiving or deleting it acts on itself.
-- **Superseding draft**: a `draft` whose `supersedes_id` points at a `published` or `archived` row (spawned by pencil-to-edit or "restore from archive"). A published source stays live until the draft is published. Archive and delete on a superseding draft act on the **source**; to cancel the revision, **discard** the draft instead.
-- **Discard**: cancel a superseding draft without touching its source. If the source was already retired by unarchiving, discarding puts it back to `archived`.
-- **Unarchive**: spawn a superseding draft from an `archived` article. The archived source is retired (`deleted`) immediately, since there is no public visibility to protect.
-- **Supersede-publish**: publishing a superseding draft whose source is still `published`. The draft inherits the source's slug, `published_at` and legacy id; the source is retired.
+- **Standalone draft**: a `draft` with no source. Archiving or deleting it acts on itself. Its date stays empty until someone picks one or it is published.
+- **Superseding draft** (or **revision**): a `draft` that revises a `published` or `archived` article, its **source**. It is the only way to change an article that is not a draft, and an article has at most one open. The source stays as it is, live or hidden, until the draft is published. Archive and delete on a superseding draft act on the **source** and close the draft; to cancel only the revision, **discard** it.
+- **Discard**: cancel a superseding draft without touching its source. The discarded draft is `deleted` and holds the edits that were given up, which are newer than the source.
+- **Unarchive**: revise an `archived` article. It stays `archived` until the draft is published.
+- **Supersede-publish**: publishing a superseding draft. The draft and its source trade versions (title, content, authors, thumbnail, date), and the source is `published`. The article's id, slugs and legacy id never move. The draft is retired (`deleted`) and holds the version it replaced, which is older than the source.
 - **Admin**: anyone with a session. Only verified `@jknm.si` Google identities can sign in, so "signed in" and "is admin" are the same fact; there is no separate role check.
-- **Slug**: an article's public URL segment, held apart from the article row so renames can leave a redirect behind. One slug is primary. Collisions are resolved by suffixing.
+- **Slug**: an article's public URL segment, held apart from the article row so renames can leave a redirect behind. One slug is primary. Collisions are resolved by suffixing; the club pages' slugs are reserved.
 - **Reconciliation**: deriving which media an article uses by re-reading its `content_json` on every save, rather than tracking links at upload time; its thumbnail counts as used too. Uploads never carry an article id.
-- **Article kind**: `article` (news, the default) or `content` (one of the five fixed evergreen pages `/klub`, `/publiciranje`, `/raziskovanje`, `/varstvo`, `/zgodovina`). Content-kind articles are not news events: no byline treatment, and excluded from literal news listings (sitemap, homepage feed, `/preveri`).
+- **Article kind**: `article` (news, the default) or `content` (one of the five fixed evergreen club pages `/klub`, `/publiciranje`, `/raziskovanje`, `/varstvo`, `/zgodovina`). Content-kind articles are not news events: no byline treatment, and excluded from literal news listings (sitemap, homepage feed, `/preveri`). They can be revised but not archived or deleted, and their slug never changes.
 - **Published set**: the articles visible to the public. Events that change membership of it also change the homepage feed, the archive and the sitemap.
 - **Domain event**: what happened (`article.published`, `author.renamed`, ...). Mutations emit one and never name cache tags or paths. A single pure policy maps each event to the invalidations it causes.
 - **Author**: a byline entry on an article, either a club `member` or a `guest`.
