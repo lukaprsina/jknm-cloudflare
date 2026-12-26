@@ -45,11 +45,6 @@ function assert_can(command: keyof typeof ALLOWED_STATUSES, { status }: ArticleR
   }
 }
 
-/** The nav always links to the club pages, so they cannot be taken down. */
-function assert_not_club_page({ article_kind }: ArticleRow) {
-  if (article_kind === "content") throw new Error("A club page cannot be archived or deleted");
-}
-
 async function lock(tx: DbTransaction, article_id: string) {
   const [row] = await tx.select().from(Article).where(eq(Article.id, article_id)).for("update");
   return found(row);
@@ -71,19 +66,28 @@ async function lock_with_source(tx: DbTransaction, article_id: string) {
   return { article: await lock(tx, article_id), source };
 }
 
-/**
- * The article an archive or delete acts on: an open revision stands for its
- * source, everything else for itself.
- */
-async function lock_target(tx: DbTransaction, article_id: string) {
-  const { article, source } = await lock_with_source(tx, article_id);
-  return article.status === "draft" && source ? source : article;
-}
-
 const open_revision_of = (source_id: string) =>
   and(eq(Article.supersedes_id, source_id), eq(Article.status, "draft"));
 
 const deleted_now = () => ({ status: "deleted", deleted_at: new Date() }) as const;
+
+/**
+ * Locks the article an archive or delete acts on and closes its open revision.
+ * An open revision stands for its source, everything else for itself.
+ */
+async function lock_to_take_down(
+  tx: DbTransaction,
+  article_id: string,
+  command: "archive" | "delete",
+) {
+  const { article, source } = await lock_with_source(tx, article_id);
+  const target = article.status === "draft" && source ? source : article;
+  // The nav always links to the club pages.
+  if (target.article_kind === "content") throw new Error(`Cannot ${command} a club page`);
+  assert_can(command, target);
+  await tx.update(Article).set(deleted_now()).where(open_revision_of(target.id));
+  return target;
+}
 
 /** What a revision and its source trade places on: the copied columns and the byline. */
 interface Version {
@@ -223,11 +227,7 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
     /** Hides an article, closing its open revision. On a revision, archives its source. */
     async archive(input: { article_id: string }) {
       const archived = await db.transaction(async (tx) => {
-        const target = await lock_target(tx, input.article_id);
-        assert_not_club_page(target);
-        assert_can("archive", target);
-
-        await tx.update(Article).set(deleted_now()).where(open_revision_of(target.id));
+        const target = await lock_to_take_down(tx, input.article_id, "archive");
         await tx
           .update(Article)
           .set({ status: "archived", archived_at: new Date() })
@@ -245,11 +245,7 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
      */
     async delete(input: { article_id: string }) {
       const deleted = await db.transaction(async (tx) => {
-        const target = await lock_target(tx, input.article_id);
-        assert_not_club_page(target);
-        assert_can("delete", target);
-
-        await tx.update(Article).set(deleted_now()).where(open_revision_of(target.id));
+        const target = await lock_to_take_down(tx, input.article_id, "delete");
         return one(
           await tx.update(Article).set(deleted_now()).where(eq(Article.id, target.id)).returning(),
         );
@@ -290,19 +286,18 @@ export function create_articles({ db, emit }: { db: Db; emit: Emit }) {
         });
         if (open_draft) return { draft_id: open_draft.id, is_new: false };
 
-        const version = await stored_version(tx, source);
         const draft = one(
           await tx
             .insert(Article)
             .values({
-              ...version.columns,
+              title: source.title,
               status: "draft",
               supersedes_id: source.id,
               created_by: actor_id,
             })
             .returning({ id: Article.id }),
         );
-        await write_version(tx, draft.id, version);
+        await write_version(tx, draft.id, await stored_version(tx, source));
         return { draft_id: draft.id, is_new: true };
       });
 

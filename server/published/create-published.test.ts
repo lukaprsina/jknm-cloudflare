@@ -3,7 +3,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { CONTENT_PAGES } from "../../lib/content-pages";
 import { create_articles } from "../article/articles";
 import { Article, ArticleSlug, Author, users } from "../db/schema";
-import { create_test_db, insert_media } from "../db/test-helpers";
+import { create_test_db, insert_club_page, insert_media } from "../db/test-helpers";
 import { create_published, type FeedCursor } from "./create-published";
 
 async function setup() {
@@ -33,21 +33,6 @@ async function publish(
 async function retitle({ articles }: Setup, article_id: string, title: string) {
   const { id } = await articles.create_superseding_draft({ article_id }, "admin");
   await articles.publish({ article_id: id, article: { title }, author_ids: [] });
-}
-
-/** The club pages come from the migration; nothing in the app creates one. */
-async function insert_club_page(
-  { db }: Setup,
-  slug: string,
-  title: string,
-  status: "published" | "archived" | "deleted" = "published",
-) {
-  const [page] = await db
-    .insert(Article)
-    .values({ title, status, article_kind: "content", published_at: new Date() })
-    .returning();
-  await db.insert(ArticleSlug).values({ article_id: page!.id, slug, is_primary: true });
-  return page!;
 }
 
 describe("by_slug", () => {
@@ -136,7 +121,7 @@ describe("by_slug", () => {
   test("a draft's slug-less article, an unknown slug and a content page are not found", async () => {
     const ctx = await setup();
     await ctx.articles.create({ title: "Osnutek" }, "admin");
-    await insert_club_page(ctx, "zgodovina", "Zgodovina");
+    await insert_club_page(ctx.db, "zgodovina", "Zgodovina");
 
     for (const slug of ["osnutek", "ni-je", "zgodovina", "a%b"]) {
       expect(await ctx.published.by_slug(slug)).toEqual({ outcome: "not_found" });
@@ -228,7 +213,7 @@ describe("images", () => {
 describe("by_content_page", () => {
   test.each(CONTENT_PAGES)("serves $title at /$slug", async ({ slug, title }) => {
     const ctx = await setup();
-    await insert_club_page(ctx, slug, title);
+    await insert_club_page(ctx.db, slug, title);
 
     expect(await ctx.published.by_content_page(slug)).toMatchObject({
       outcome: "found",
@@ -238,7 +223,7 @@ describe("by_content_page", () => {
 
   test("a content page without a primary slug is not found", async () => {
     const ctx = await setup();
-    const page = await insert_club_page(ctx, "klub", "Klub");
+    const page = await insert_club_page(ctx.db, "klub", "Klub");
     await ctx.db
       .update(ArticleSlug)
       .set({ is_primary: false })
@@ -250,7 +235,7 @@ describe("by_content_page", () => {
   test("news with a club page's title does not hide the page", async () => {
     const ctx = await setup();
     await publish(ctx, "Klub");
-    await insert_club_page(ctx, "klub", "Klub");
+    await insert_club_page(ctx.db, "klub", "Klub");
 
     expect(await ctx.published.by_content_page("klub")).toMatchObject({ outcome: "found" });
     expect(await ctx.published.by_slug("klub-2")).toMatchObject({ outcome: "found" });
@@ -259,8 +244,8 @@ describe("by_content_page", () => {
   test("a hidden content page is not found", async () => {
     const ctx = await setup();
     await ctx.articles.create({ title: "Varstvo" }, "admin");
-    await insert_club_page(ctx, "klub", "Klub", "archived");
-    await insert_club_page(ctx, "zgodovina", "Zgodovina", "deleted");
+    await insert_club_page(ctx.db, "klub", "Klub", "archived");
+    await insert_club_page(ctx.db, "zgodovina", "Zgodovina", "deleted");
 
     for (const slug of ["varstvo", "klub", "zgodovina"]) {
       expect(await ctx.published.by_content_page(slug)).toEqual({ outcome: "not_found" });
@@ -269,7 +254,7 @@ describe("by_content_page", () => {
 
   test("an alias of a content page is not found, never redirected", async () => {
     const ctx = await setup();
-    const page = await insert_club_page(ctx, "klub", "Klub");
+    const page = await insert_club_page(ctx.db, "klub", "Klub");
     await ctx.db.insert(ArticleSlug).values({ article_id: page.id, slug: "stari-klub" });
 
     expect(await ctx.published.by_content_page("stari-klub")).toEqual({ outcome: "not_found" });
@@ -419,7 +404,7 @@ describe("feed", () => {
     await ctx.articles.archive({ article_id: archived.id });
     const deleted = await publish(ctx, "Izbrisana");
     await ctx.articles.delete({ article_id: deleted.id });
-    await insert_club_page(ctx, "zgodovina", "Zgodovina");
+    await insert_club_page(ctx.db, "zgodovina", "Zgodovina");
 
     const { cards } = await ctx.published.feed({ limit: 10 });
 
@@ -480,7 +465,7 @@ describe("sitemap_entries", () => {
     await ctx.articles.archive({ article_id: archived.id });
     const deleted = await publish(ctx, "Izbrisana");
     await ctx.articles.delete({ article_id: deleted.id });
-    await insert_club_page(ctx, "zgodovina", "Zgodovina");
+    await insert_club_page(ctx.db, "zgodovina", "Zgodovina");
     const slugless = await publish(ctx, "Brez");
     await ctx.db
       .update(ArticleSlug)

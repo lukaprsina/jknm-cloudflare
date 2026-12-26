@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 import { eq, getTableColumns } from "drizzle-orm";
 import type { DomainEvent } from "../../lib/cache-policy";
-import { create_test_db, insert_media } from "../db/test-helpers";
-import { Article, ArticleSlug, Author, MediaToArticles, users } from "../db/schema";
+import { create_test_db, insert_club_page, insert_media } from "../db/test-helpers";
+import { Article, Author, MediaToArticles, users } from "../db/schema";
 import { VERSION_COLUMNS } from "./article-rows";
 import { create_articles } from "./articles";
 
@@ -228,16 +228,6 @@ async function publish_new(articles: Articles, title: string) {
   return (await publish(articles, draft.id, title)).article;
 }
 
-/** The club pages come from the migration; nothing in the app creates one. */
-async function insert_club_page(db: Db, slug: string, title: string) {
-  const [page] = await db
-    .insert(Article)
-    .values({ title, article_kind: "content", status: "published", published_at: new Date() })
-    .returning();
-  await db.insert(ArticleSlug).values({ article_id: page!.id, slug, is_primary: true });
-  return page!;
-}
-
 const revise = (articles: Articles, article_id: string) =>
   articles.create_superseding_draft({ article_id }, "admin");
 
@@ -406,7 +396,7 @@ describe("archive and delete", () => {
   );
 
   test.each(["archive", "delete"] as const)(
-    "%s on an article closes its open revision",
+    "%s on an article closes its open revision, which can then not be discarded",
     async (command) => {
       const { db, articles } = await setup();
       const source = await publish_new(articles, "Jama");
@@ -415,6 +405,10 @@ describe("archive and delete", () => {
       await articles[command]({ article_id: source.id });
 
       expect(await status_of(db, revision.id)).toBe("deleted");
+      await expect(articles.discard_draft({ article_id: revision.id })).rejects.toThrow(
+        /Cannot discard/,
+      );
+      expect(await status_of(db, source.id)).toBe(command === "archive" ? "archived" : "deleted");
     },
   );
 
@@ -741,7 +735,7 @@ describe("a failing emit", () => {
   });
 });
 
-describe("what a revision copies from its source", () => {
+describe("what belongs to a version", () => {
   // Columns that stay with their row, so a revision neither copies nor publishes them. A new `articles`
   // column fails the classification test below until it is put in one list.
   const STAYS_WITH_ROW = [

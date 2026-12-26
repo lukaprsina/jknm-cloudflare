@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { is_content_page } from "../../lib/content-pages";
 import { title_to_slug } from "../../lib/title-to-slug";
 import type { DbTransaction } from "../db";
-import { ArticleSlug, type ArticleKind } from "../db/schema";
+import { Article, ArticleSlug, type ArticleKind } from "../db/schema";
 import { found, one } from "./article-rows";
 
 const MAX_SLUG_SUFFIX = 99;
@@ -23,13 +23,20 @@ async function assign_primary_slug(tx: DbTransaction, article_id: string, base: 
   for (let suffix = 1; suffix <= MAX_SLUG_SUFFIX; suffix += 1) {
     const candidate = suffix === 1 ? base : `${base}-${suffix}`;
     if (is_content_page(candidate)) continue;
-    const existing = await tx.query.ArticleSlug.findFirst({
-      where: eq(ArticleSlug.slug, candidate),
-      with: { article: { columns: { status: true } } },
-    });
-
+    // Locked before its owner is read: two publishes reusing a deleted article's
+    // slug take turns, and the second sees that the first now owns it.
+    const [existing] = await tx
+      .select()
+      .from(ArticleSlug)
+      .where(eq(ArticleSlug.slug, candidate))
+      .for("update");
     if (!existing) return insert_primary_slug(tx, article_id, candidate);
-    if (existing.article_id !== article_id && existing.article.status !== "deleted") continue;
+
+    const owner = await tx.query.Article.findFirst({
+      where: eq(Article.id, existing.article_id),
+      columns: { status: true },
+    });
+    if (existing.article_id !== article_id && owner?.status !== "deleted") continue;
 
     return one(
       await tx

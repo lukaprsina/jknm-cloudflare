@@ -262,7 +262,7 @@ export const Article = pgTable(
     one_open_revision: uniqueIndex("articles_one_open_revision_idx")
       .on(articles.supersedes_id)
       .where(sql`${articles.status} = 'draft'`),
-    /** Feed order and the card date rely on this; drafts are the only undated rows. */
+    /** Feed order and the card date rely on this; only a row that was never published can be undated. */
     published_has_date: check(
       "published_has_date",
       sql`${articles.status} <> 'published' OR ${articles.published_at} IS NOT NULL`,
