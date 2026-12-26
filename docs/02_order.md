@@ -32,7 +32,7 @@ Copy `server/article/*`, `server/author/*` (no Google sync), `lib/cache-policy.t
 - Not ported: Algolia, `get-article` (step 4), `sync_members` and its diff (step 6), the zod validators (step 3, action layer), slug-request resolution and visibility (step 4).
 - TanStack Query is dropped; `cache-policy` has no `query_keys`.
 - `title_to_slug` is pinned to production by `lib/title-to-slug.golden.json` (published titles and their stored slugs, captured 2026-11-02). Known gaps against the old function, on input real titles do not contain: numeric and named HTML entities, and `<script>`-style or malformed tags. Fix when step 4 picks the HTML sanitizer, and let slug, meta title and TOC share one `strip_html_to_text`.
-- Not tested here: `FOR UPDATE` contention on an article (pglite has one connection) and the real `updateTag` adapter. Both belong to a deployed check.
+- Not tested here: the real `updateTag` adapter, which belongs to a deployed check. Lock contention needs two connections, which pglite lacks: `article-race.test.ts` and `sweep-race.test.ts` run against a real Postgres (see `server/db/postgres-test-db.ts`).
 
 ## 3. Auth
 
@@ -63,7 +63,7 @@ Layout/nav/footer, homepage keyset feed, `/novica/<slug>`, static pages, robots/
 - One build, one origin: `NEXT_PUBLIC_DEPLOYMENT_ORIGIN` is inlined at build and sets canonical links, sitemap `<loc>`s and the sign-in fallback. Always deploy with it explicit: `NEXT_PUBLIC_DEPLOYMENT_ORIGIN=https://jknm.org pnpm deploy`. The suite checks it. A deploy without it baked `http://localhost:3000` into workers.dev once.
 - Domain: `domains: ["jknm.org"]` in `cloudflare.config.ts` (apex only). Without `workersDev` in the config the deploy turns workers.dev off, so there is one origin. A non-interactive deploy overwrites conflicting DNS records without asking; the Vercel `A` records were deleted by hand first (zone export in `~/.backups/jknm/`). `www.jknm.org` is a proxied placeholder `AAAA 100::` plus a zone Redirect Rule (301 to the apex, path and query kept). "Always Use HTTPS" is on.
 - Sign-in works on `https://jknm.org` (real Google round trip; `issuer` migration and backup done). Google Console has JS origins and redirect URIs for `jknm.si`, `www.jknm.si`, `jknm.org`, `www.jknm.org` and `localhost:5173`.
-- Out of scope here, moved to step 6: the purge test, a mutate route and the scratch Worker. `updateTag` throws outside a Server Action, so a route handler cannot exercise the real adapter. Concurrency is covered by spike 03; `FOR UPDATE` contention is an integration test against local Postgres (two `pg` connections through `create_articles`), still to write; the cron check waits for step 7.
+- Out of scope here, moved to step 6: the purge test, a mutate route and the scratch Worker. `updateTag` throws outside a Server Action, so a route handler cannot exercise the real adapter. Concurrency is covered by spike 03; `FOR UPDATE` contention is covered by `server/article/article-race.test.ts` against a local Postgres; the cron check waits for step 7.
 - Not proven: multi-colo cache behaviour; `updateTag` in a Server Action on a deployed Worker; deployed tag purge reaching `[slug]` routes and `/sitemap.xml`.
 
 **Cutover checklist** (`jknm.si`, from #4, #11, #14 and #23):
