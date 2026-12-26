@@ -1,4 +1,4 @@
-import { ChecksumMismatch, type ImageInspector, type MediaBucket } from "./ports";
+import { ChecksumMismatch, NotAnImage, type ImageInspector, type MediaBucket } from "./ports";
 import { stored_object_headers } from "./object-headers";
 
 /** The real bucket. Checked on a deployed Worker, not in unit tests. */
@@ -33,11 +33,21 @@ export function r2_media_bucket(r2: R2Bucket): MediaBucket {
   };
 }
 
+/** `ImagesError` codes that are about the input: not an image, and a format it cannot read. */
+const NOT_AN_IMAGE_CODES = new Set([9412, 9520]);
+
 export function images_inspector(images: ImagesBinding): ImageInspector {
   return {
     async info(body) {
-      const info = await images.info(body);
-      if (!("width" in info)) throw new Error("not a raster image");
+      let info;
+      try {
+        info = await images.info(body);
+      } catch (error) {
+        if (NOT_AN_IMAGE_CODES.has((error as ImagesError).code)) throw new NotAnImage();
+        throw error;
+      }
+      // SVG has no pixel size.
+      if (!("width" in info)) throw new NotAnImage();
       return { content_type: info.format, width: info.width, height: info.height };
     },
   };

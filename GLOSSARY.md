@@ -10,7 +10,7 @@ Domain vocabulary for the JKNM (Jamarski klub Novo mesto) news site: articles, t
 - **Supersede-publish**: publishing a superseding draft whose source is still `published`. The draft inherits the source's slug, `published_at` and legacy id; the source is retired.
 - **Admin**: anyone with a session. Only verified `@jknm.si` Google identities can sign in, so "signed in" and "is admin" are the same fact; there is no separate role check.
 - **Slug**: an article's public URL segment, held apart from the article row so renames can leave a redirect behind. One slug is primary. Collisions are resolved by suffixing.
-- **Reconciliation**: deriving which media an article uses by re-reading its `content_json` on every save, rather than tracking links at upload time. Uploads never carry an article id.
+- **Reconciliation**: deriving which media an article uses by re-reading its `content_json` on every save, rather than tracking links at upload time; its thumbnail counts as used too. Uploads never carry an article id.
 - **Article kind**: `article` (news, the default) or `content` (one of the five fixed evergreen pages `/klub`, `/publiciranje`, `/raziskovanje`, `/varstvo`, `/zgodovina`). Content-kind articles are not news events: no byline treatment, and excluded from literal news listings (sitemap, homepage feed, `/preveri`).
 - **Published set**: the articles visible to the public. Events that change membership of it also change the homepage feed, the archive and the sitemap.
 - **Domain event**: what happened (`article.published`, `author.renamed`, ...). Mutations emit one and never name cache tags or paths. A single pure policy maps each event to the invalidations it causes.

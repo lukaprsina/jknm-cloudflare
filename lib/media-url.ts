@@ -1,13 +1,30 @@
 /** Origin media is served from. Existing `content_json` has these URLs baked in. */
 export const MEDIA_ORIGIN = "https://gradivo.jknm.org";
 
-const STORED_URL = new RegExp(
-  `^${MEDIA_ORIGIN.replace(/\./g, "\\.")}/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/original\\.\\w+$`,
+/** `MEDIA_ORIGIN` as a regex source. */
+export const MEDIA_ORIGIN_PATTERN = MEDIA_ORIGIN.replace(/\./g, "\\.");
+/** A `media` id as a regex source. */
+export const MEDIA_ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const STORED_PATH = `(${MEDIA_ID_PATTERN})/original\\.\\w+`;
+
+const STORED_URL = new RegExp(`^${MEDIA_ORIGIN_PATTERN}/${STORED_PATH}$`);
+
+/**
+ * A stored URL, plain or through a transform, with anything after it that does
+ * not make it another path: `#page`, a query, punctuation or an entity from prose.
+ */
+const LINK = new RegExp(
+  `^${MEDIA_ORIGIN_PATTERN}/(?:cdn-cgi/image/[^/]+/(?:${MEDIA_ORIGIN_PATTERN}/)?)?${STORED_PATH}(?![\\w-]|/.)`,
 );
 
+/** A stored file's name in the bucket, and its path under `MEDIA_ORIGIN`. */
+export function object_key({ id, ext }: { id: string; ext: string }) {
+  return `${id}/original.${ext}`;
+}
+
 /** Where a stored file is served from. */
-export function media_url({ id, ext }: { id: string; ext: string }) {
-  return `${MEDIA_ORIGIN}/${id}/original.${ext}`;
+export function media_url(media: { id: string; ext: string }) {
+  return `${MEDIA_ORIGIN}/${object_key(media)}`;
 }
 
 /** The `media` id a stored URL names, or null for any other URL (external images, variants, transforms). */
@@ -15,7 +32,15 @@ export function media_id_of(url: string): string | null {
   return STORED_URL.exec(url)?.[1] ?? null;
 }
 
-/** What the `media` row says about an image: display size (after EXIF rotation) and placeholder. Plain data. */
+/**
+ * The `media` id a link in article content keeps in use. Looser than
+ * `media_id_of`: missing one lets the orphan sweep delete the file.
+ */
+export function linked_media_id(url: string): string | null {
+  return LINK.exec(url)?.[1] ?? null;
+}
+
+/** What the `media` row says about an image: natural size and placeholder. Plain data. */
 export interface ImageInfo {
   width: number;
   height: number;

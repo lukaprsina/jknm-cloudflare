@@ -7,6 +7,8 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { object_key } from "../../lib/media-url";
+import { CACHE_CONTROL } from "../../server/media/object-headers";
 import { STAGING_DIR, type ManifestEntry } from "./config";
 
 const base = process.env.BASE;
@@ -25,14 +27,14 @@ const sample = new Set(
 );
 
 async function problems(entry: ManifestEntry) {
-  const url = `${base}/${entry.id}/original.${entry.ext}`;
+  const url = `${base}/${object_key(entry)}`;
   const found: string[] = [];
   const response = await fetch(url, { method: sample.has(entry.id) ? "GET" : "HEAD" });
   if (response.status !== 200) return [`status ${response.status}`];
   const header = (name: string) => response.headers.get(name) ?? "";
   if (header("content-type") !== entry.content_type) found.push(`type ${header("content-type")}`);
   if (header("content-length") !== String(entry.size_bytes)) found.push("size");
-  if (header("cache-control") !== "public, max-age=31536000, immutable") found.push("cache");
+  if (header("cache-control") !== CACHE_CONTROL) found.push("cache");
   const is_image = entry.content_type.startsWith("image/");
   if (!is_image && !header("content-disposition").includes("filename*=UTF-8''")) {
     found.push("disposition");

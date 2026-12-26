@@ -19,7 +19,7 @@ Hyperdrive (direct host, caching off), Server Actions (`Result` needed), cache t
 - `NEXT_PUBLIC_*` in CI: there is no CI yet (the old repo had none; Vercel built it). Set the variables in the Workers Builds environment when deploys are wired up; noted in `.env.example`.
 - Pool per invocation: kept as is. `pg.Pool` opens no connection until the first query, so `scheduled`/`queue` stubs cost nothing, and the gate 404s return before `scoped`. Idle clients close after `pg`'s default 10 s. Deployed spike 03 (appendix) already ran this pattern (`pool` mode, direct host, caching off) at concurrency 20 with 40/40 OK. Never `end()` it. A fresh deployed load test belongs to the cutover checks.
 - Style cleanup: stale `schema.ts` comment, route path as one constant (`REVALIDATE_PATH`), gate `headers()` is a method. Left alone on purpose: repeated column code in `schema.ts` (helpers would add churn), table-name casing (matches the old DB), `revalidate_tags` in the entry (no caller yet).
-- pnpm patches: deferred to step 6. pnpm fails on a patch for a package that is not installed, so copy `patches/@editorjs%2Feditorjs@2.31.6.patch` and add `patchedDependencies` together with `@editorjs/editorjs`. The `zbsearch` override was never carried over.
+- pnpm patches: none. The only one was for EditorJS, which ADR-0002 drops. The `zbsearch` override was never carried over.
 - Early on purpose, ahead of their steps: `BETTER_AUTH_SECRET` (3), `jose` (3, 6), the `QUEUE` binding and daily cron (7, 8). `scheduled` and `queue` are stubs.
 
 ## 2. Pure domain core
@@ -79,11 +79,11 @@ Layout/nav/footer, homepage keyset feed, `/novica/<slug>`, static pages, robots/
 
 ## 5. Media
 
-**Done** (branch `feat/media`). `media` table (immutable, URL derived from id and ext), `reconcile-media`, `create_media` and `sweep_orphans` in `server/media/`, `PUT /api/media` (streamed, `Content-Length` required, 100 MB / 20 MB caps, type allowlist), `MEDIA` and `IMAGES` bindings, `cdn-cgi/image` variants in `lib/media-url.ts`. The bucket is copied by `scripts/migrate-media/`, not Super Slurper; it is already in `jknm-media`, and the DB is built from the manifest at cutover. Still to do: attach `gradivo.jknm.org` and run `build-db.ts` at cutover, wire `sweep_orphans` into the cron (step 8).
+**Done** (branch `feat/media`). `media` table (immutable apart from `created_at`, which a re-upload refreshes; URL derived from id and ext), `reconcile-media`, `create_media` and `sweep_orphans` in `server/media/`, `PUT /api/media` (streamed, `Content-Length` required, 100 MB / 20 MB caps, type allowlist), `MEDIA` and `IMAGES` bindings, `cdn-cgi/image` variants in `lib/media-url.ts`. The bucket is copied by `scripts/migrate-media/`, not Super Slurper; it is already in `jknm-media`, and the DB is built from the manifest at cutover. Still to do: attach `gradivo.jknm.org` and run `build-db.ts` at cutover, wire `sweep_orphans` into the cron (step 8).
 
 ## 6. Admin and editor
 
-`/uredi`, EditorJS (works in dev and build; upload tools and save round-trip untested). Upload contract from step 5: the editor resizes to at most 1600 px and re-encodes in the browser (drops EXIF and GPS), then `PUT /api/media?filename=&type=&sha256=&thumbhash=` with the raw bytes; `sha256` is of the bytes sent, and the thumbhash is of the re-encoded image. Cards use a 16:9 crop UI on `react-image-crop`. lifecycle actions, `/preveri`, `/avtorji`, member sync (`fetch` + `jose`, ready).
+`/uredi` with a Tiptap editor (ADR-0002), the conversion of existing `content_json`, lifecycle actions, `/preveri`, `/avtorji`, member sync (`fetch` + `jose`, ready). Upload contract from step 5: the editor resizes to at most 1600 px and re-encodes in the browser (drops EXIF and GPS), then `PUT /api/media?filename=&type=&sha256=&thumbhash=` with the raw bytes; `sha256` is of the bytes sent, and the thumbhash is of the re-encoded image. Cards use a 16:9 crop UI on `react-image-crop`.
 
 Backfill `better-result` into `server/article/lifecycle-rules` here, when the first caller exists: one `RuleViolation` tagged error (`rule` field, `message`), mapped to `code: "rule"` by `action`. Leave `one` / `found` / `find_source` as throws (invariants, not expected failures).
 

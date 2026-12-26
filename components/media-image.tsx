@@ -2,14 +2,19 @@ import type { ComponentProps } from "react";
 import { thumbHashToDataURL } from "thumbhash";
 import { image_src, type ImageSource, type ImageVariant } from "@/lib/media-url";
 
-/** Placeholder pixels for a stored image: `thumbhash` is base64, as in the `media` table. */
-function placeholder(thumbhash: string) {
-  return thumbHashToDataURL(Uint8Array.from(atob(thumbhash), (char) => char.charCodeAt(0)));
+/** `thumbhash` is base64, as in the `media` table. */
+const bytes_of = (thumbhash: string) =>
+  Uint8Array.from(atob(thumbhash), (char) => char.charCodeAt(0));
+
+/** Whether the pictured image has transparency: a flag bit in the ThumbHash header. */
+export function is_transparent(thumbhash: string | null | undefined) {
+  return thumbhash ? (bytes_of(thumbhash)[2]! & 0x80) !== 0 : false;
 }
 
 /**
  * Every article image on the site: the variant's URL, plus a blurred
- * placeholder behind it while the picture loads. Other props go to the `<img>`.
+ * placeholder behind it while the picture loads. A transparent image gets none,
+ * as it would stay visible through the loaded picture. Other props go to the `<img>`.
  * Plain markup (no hooks), so it renders in server and client trees alike.
  */
 export function MediaImage({
@@ -27,9 +32,9 @@ export function MediaImage({
       {...rest}
       src={image_src(image, variant)}
       style={
-        image.thumbhash
+        image.thumbhash && !is_transparent(image.thumbhash)
           ? {
-              backgroundImage: `url(${placeholder(image.thumbhash)})`,
+              backgroundImage: `url(${thumbHashToDataURL(bytes_of(image.thumbhash))})`,
               backgroundSize: "cover",
               ...style,
             }

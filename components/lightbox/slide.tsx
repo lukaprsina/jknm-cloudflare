@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import { useEffect, useState } from "react";
 import { Inline } from "@/components/inline";
-import { MediaImage } from "@/components/media-image";
+import { is_transparent, MediaImage } from "@/components/media-image";
 import { lightbox_natural } from "@/lib/media-url";
 import type { LightboxImage } from "./types";
 import { PADDING, slide_layout } from "./slide-layout";
@@ -96,7 +96,11 @@ export function Slide({
             variant="lightbox"
             alt=""
             draggable={false}
-            className="absolute max-w-none bg-white/5 select-none"
+            // Dark line art on a transparent background would vanish into the lightbox.
+            className={cn(
+              "absolute max-w-none select-none",
+              is_transparent(image.thumbhash) ? "bg-white" : "bg-white/5",
+            )}
             style={{
               left: rect.x,
               top: rect.y,

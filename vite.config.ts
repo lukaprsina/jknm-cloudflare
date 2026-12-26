@@ -41,6 +41,10 @@ export default defineConfig({
   },
   test: {
     exclude: [...configDefaults.exclude, ".references/**", ".cloudflare/**", "docs/private/**"],
+    globalSetup: ["server/db/test-snapshot.ts"],
+    // Starting pglite takes seconds on Windows when every worker is busy.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     // The e2e cases wait on the response store; run them all at once.
     maxConcurrency: 64,
   },

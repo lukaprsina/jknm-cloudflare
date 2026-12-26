@@ -1,4 +1,4 @@
-import { ChecksumMismatch, type ImageInspector, type MediaBucket } from "./ports";
+import { ChecksumMismatch, NotAnImage, type ImageInspector, type MediaBucket } from "./ports";
 
 export const stream_of = (bytes: Uint8Array) =>
   new Response(bytes as BodyInit).body as ReadableStream;
@@ -45,12 +45,12 @@ export function png_bytes(width: number, height: number, padding = 0) {
   return bytes;
 }
 
-/** Cloudflare Images for the tests: understands only PNG, and throws for anything else like the real one. */
+/** Cloudflare Images for the tests: understands only PNG, and rejects anything else like the real one. */
 export const png_inspector: ImageInspector = {
   async info(body) {
     const bytes = await bytes_of(body);
     if (!PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) {
-      throw new Error("not an image");
+      throw new NotAnImage();
     }
     const view = new DataView(bytes.buffer, bytes.byteOffset);
     return { content_type: "image/png", width: view.getUint32(16), height: view.getUint32(20) };

@@ -1,5 +1,5 @@
 /**
- * Step 3 of the migration (PLAN-media): copies the listed originals from the bucket
+ * Step 3 of the migration: copies the listed originals from the bucket
  * snapshot into the staging directory, strips GPS from the ones that have it,
  * and measures every image. Writes `<staging>/manifest.json`, the input of
  * `upload.ts` and `build-db.ts`. Usage: vpx scripts/migrate-media/stage.ts
@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { rgbaToThumbHash } from "thumbhash";
+import { object_key } from "../../lib/media-url";
 import { SNAPSHOT_DIR, STAGING_DIR, type ManifestEntry } from "./config";
 import { natural_size } from "./plan";
 
@@ -91,7 +92,7 @@ async function measure(path: string, scratch: string) {
 }
 
 async function stage(entry: ListEntry, scratch: string) {
-  const name = `${entry.id}/original.${entry.ext}`;
+  const name = object_key(entry);
   const source = join(SNAPSHOT_DIR, name);
   const target = join(STAGING_DIR, "files", name);
 

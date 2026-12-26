@@ -1,14 +1,16 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { media_id_of } from "../../lib/media-url";
 import type { DbTransaction } from "../db";
 import { Media, MediaToArticles, type ArticleContentType } from "../db/schema";
-import { media_urls_in_content } from "./content-media";
+import { media_ids_used } from "./content-media";
 
 /**
  * Makes `media_to_articles` mirror the media an article uses: what its content
  * references (each URL names its `media` id), then its thumbnail, so the orphan
  * sweep needs only this table. Ids with no row (external images, deleted media)
  * are skipped. The diff is minimal: re-saving unchanged content writes nothing.
+ *
+ * The media rows are locked against deletion until the transaction ends, so the
+ * orphan sweep cannot remove one between this lookup and the new link.
  */
 export async function reconcile_media_to_articles(
   tx: DbTransaction,
@@ -16,12 +18,7 @@ export async function reconcile_media_to_articles(
   content: ArticleContentType | null | undefined,
   thumbnail_media_id: string | null,
 ) {
-  const wanted = new Set(
-    media_urls_in_content(content)
-      .map(media_id_of)
-      .filter((id) => id !== null),
-  );
-  if (thumbnail_media_id) wanted.add(thumbnail_media_id);
+  const wanted = media_ids_used(content, thumbnail_media_id);
 
   const existing = new Set(
     wanted.size === 0
@@ -31,6 +28,7 @@ export async function reconcile_media_to_articles(
             .select({ id: Media.id })
             .from(Media)
             .where(inArray(Media.id, [...wanted]))
+            .for("key share")
         ).map((row) => row.id),
   );
   // Content order first, then the thumbnail.

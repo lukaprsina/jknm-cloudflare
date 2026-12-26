@@ -1,5 +1,5 @@
 /**
- * Step 4 of the migration (PLAN-media): uploads the staged files to the R2 bucket
+ * Step 4 of the migration: uploads the staged files to the R2 bucket
  * over the S3 API. R2 checks each body against its SHA-256 on write, and a
  * rerun skips objects already stored with the same hash.
  *
@@ -16,6 +16,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { object_key } from "../../lib/media-url";
 import { stored_object_headers } from "../../server/media/object-headers";
 import { STAGING_DIR, type ManifestEntry } from "./config";
 
@@ -50,7 +51,7 @@ async function already_stored(key: string, sha256: string) {
 
 /** Returns true when it uploaded, false when the object was already there. */
 async function upload(entry: ManifestEntry) {
-  const key = `${entry.id}/original.${entry.ext}`;
+  const key = object_key(entry);
   if (await already_stored(key, entry.sha256)) return false;
   const headers = stored_object_headers(entry);
   await client.send(

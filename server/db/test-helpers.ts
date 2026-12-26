@@ -1,18 +1,31 @@
+import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { pushSchema } from "drizzle-kit/api";
 import { drizzle } from "drizzle-orm/pglite";
 import type { Db } from "./index";
 import * as schema from "./schema";
 
+/** Where `test-snapshot.ts` tells the test workers it put the snapshot. */
+export const SNAPSHOT_ENV = "TEST_DB_SNAPSHOT";
+
+let snapshot: Promise<Blob> | undefined;
+
+async function read_snapshot() {
+  const path = process.env[SNAPSHOT_ENV];
+  if (!path) throw new Error("No database snapshot: is test-snapshot.ts in `test.globalSetup`?");
+  return new Blob([await readFile(path)]);
+}
+
 /** In-memory Postgres (pglite) with the schema pushed, for tests that need real query behaviour. */
 export async function create_test_db(): Promise<Db> {
-  const database = drizzle(new PGlite(), { schema });
-  const { apply } = await pushSchema(
-    schema,
-    database as unknown as Parameters<typeof pushSchema>[1],
-  );
+  snapshot ??= read_snapshot();
+  return drizzle(new PGlite({ loadDataDir: await snapshot }), { schema });
+}
+
+/** Creates the schema in an empty database. */
+export async function push_schema(database: unknown) {
+  const { apply } = await pushSchema(schema, database as Parameters<typeof pushSchema>[1]);
   await apply();
-  return database;
 }
 
 /** A `media` row for tests: a 1x1 JPEG unless `overrides` say otherwise. Returns the row and its stored URL. */
