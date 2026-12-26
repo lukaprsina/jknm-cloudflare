@@ -1,3 +1,5 @@
+import { Result, TaggedError } from "better-result";
+
 /** What may be uploaded, by type; the stored extension follows the type, never the filename. */
 const ALLOWED_TYPES = {
   "image/jpeg": "jpg",
@@ -70,17 +72,14 @@ export interface Upload {
   thumbhash: string | null;
 }
 
-export interface Rejection {
+/** A refused upload: the HTTP status and what to tell the person uploading. */
+export class UploadRejected extends TaggedError("UploadRejected")<{
   status: 400 | 411 | 413 | 415;
   message: string;
-}
+}> {}
 
-export type ParsedUpload = { ok: true; upload: Upload } | { ok: false; rejection: Rejection };
-
-const reject = (status: Rejection["status"], message: string): ParsedUpload => ({
-  ok: false,
-  rejection: { status, message },
-});
+const reject = (status: UploadRejected["status"], message: string) =>
+  Result.err(new UploadRejected({ status, message }));
 
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A ThumbHash is 25 to 35 bytes, so at most 48 base64 characters. */
@@ -106,7 +105,7 @@ export function parse_upload_request({
 }: {
   content_length: string | null;
   query: URLSearchParams;
-}): ParsedUpload {
+}): Result<Upload, UploadRejected> {
   const content_type = query.get("type") ?? "";
   if (!Object.hasOwn(ALLOWED_TYPES, content_type)) {
     return reject(415, "Ta vrsta datoteke ni dovoljena.");
@@ -131,5 +130,5 @@ export function parse_upload_request({
     return reject(400, "Neveljaven predogled slike.");
   }
 
-  return { ok: true, upload: { filename, content_type, ext, length, sha256, thumbhash } };
+  return Result.ok({ filename, content_type, ext, length, sha256, thumbhash });
 }

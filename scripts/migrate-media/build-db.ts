@@ -24,6 +24,7 @@ import { Client, Pool } from "pg";
 import { media_ids_used } from "../../server/article/content-media";
 import { reconcile_media_to_articles } from "../../server/article/reconcile-media";
 import * as schema from "../../server/db/schema";
+import { object_key } from "../../lib/media-url";
 import { AUDIT_DIR, STAGING_DIR, type ManifestEntry } from "./config";
 import { may_rebuild, missing_media, plan_thumbnail, unlinked_media } from "./plan";
 
@@ -153,7 +154,7 @@ const problems = [
     ? [
         `${unlinked.length} migrated files have no article link. Fix the link matching, or leave`,
         "them out of the manifest if they are really unused:",
-        ...unlinked.map(({ id, ext, filename }) => `  ${id}/original.${ext} (${filename})`),
+        ...unlinked.map(({ id, ext, filename }) => `  ${object_key({ id, ext })} (${filename})`),
       ]
     : []),
 ];

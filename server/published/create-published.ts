@@ -170,7 +170,7 @@ export function create_published({ db }: { db: Db }) {
     };
   }
 
-  /** Display size and placeholder of every image the article links; rows that are not images are left out. */
+  /** Natural size and placeholder of every image the article links; rows that are not images are left out. */
   async function images_of(article_id: string): Promise<PageMedia> {
     const rows = await db
       .select({

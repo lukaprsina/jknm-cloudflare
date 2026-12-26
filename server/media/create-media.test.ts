@@ -35,8 +35,7 @@ const ingest = async (bytes: Uint8Array, overrides: Partial<Upload> = {}) =>
 describe("ingest", () => {
   test("an image is stored under its id, with the size R2 reports and the placeholder", async () => {
     const bytes = png_bytes(800, 600);
-    const result = await ingest(bytes);
-    if (!result.ok) throw new Error(result.message);
+    const result = (await ingest(bytes)).unwrap();
 
     expect(result.created).toBe(true);
     expect(result.media).toMatchObject({
@@ -54,12 +53,13 @@ describe("ingest", () => {
 
   test("a pdf is a plain file: no size, no placeholder", async () => {
     const bytes = new TextEncoder().encode("%PDF-1.7 zapisnik");
-    const result = await ingest(bytes, {
-      filename: "zapisnik.pdf",
-      content_type: "application/pdf",
-      ext: "pdf",
-    });
-    if (!result.ok) throw new Error(result.message);
+    const result = (
+      await ingest(bytes, {
+        filename: "zapisnik.pdf",
+        content_type: "application/pdf",
+        ext: "pdf",
+      })
+    ).unwrap();
     expect(result.media).toMatchObject({
       content_type: "application/pdf",
       width: null,
@@ -70,9 +70,8 @@ describe("ingest", () => {
 
   test("the same bytes again return the existing row and store nothing new", async () => {
     const bytes = png_bytes(10, 10);
-    const first = await ingest(bytes);
-    const again = await ingest(bytes, { filename: "drugo-ime.png" });
-    if (!first.ok || !again.ok) throw new Error("rejected");
+    const first = (await ingest(bytes)).unwrap();
+    const again = (await ingest(bytes, { filename: "drugo-ime.png" })).unwrap();
 
     expect(again.created).toBe(false);
     expect(again.media.id).toBe(first.media.id);
@@ -95,8 +94,7 @@ describe("ingest", () => {
     };
     const racing = create_media({ db, bucket: slow_bucket, images: png_inspector });
 
-    const result = await racing.ingest(stream_of(bytes), await upload_of(bytes));
-    if (!result.ok) throw new Error(result.message);
+    const result = (await racing.ingest(stream_of(bytes), await upload_of(bytes))).unwrap();
     expect(result.media.id).toBe(winner!.id);
     expect(result.created).toBe(false);
     expect(bucket.objects.size).toBe(0);
@@ -105,21 +103,21 @@ describe("ingest", () => {
   test("bytes that do not match the declared hash are rejected and leave nothing", async () => {
     const bytes = png_bytes(10, 10);
     const result = await ingest(bytes, { sha256: "0".repeat(64) });
-    expect(result.ok).toBe(false);
+    expect(result.isErr()).toBe(true);
     expect(bucket.objects.size).toBe(0);
     expect(await db.select().from(Media)).toHaveLength(0);
   });
 
   test("a file that is not the image it claims to be is rejected and its object deleted", async () => {
     const result = await ingest(new TextEncoder().encode("not a png at all, just text"));
-    expect(result).toMatchObject({ ok: false });
+    expect(result).toMatchObject({ status: "error" });
     expect(bucket.objects.size).toBe(0);
     expect(await db.select().from(Media)).toHaveLength(0);
   });
 
   test("an image whose real format differs from the claimed one is rejected", async () => {
     const result = await ingest(png_bytes(10, 10), { content_type: "image/jpeg", ext: "jpg" });
-    expect(result).toMatchObject({ ok: false });
+    expect(result).toMatchObject({ status: "error" });
     expect(bucket.objects.size).toBe(0);
   });
 });
@@ -141,7 +139,10 @@ describe("ingest when Cloudflare Images fails", () => {
 
   test("input that is not an image, or a format it cannot read, rejects the upload", async () => {
     for (const code of [9412, 9520]) {
-      expect(await upload_png(code)).toEqual({ ok: false, message: "Datoteka ni veljavna slika." });
+      expect(await upload_png(code)).toMatchObject({
+        status: "error",
+        error: { status: 400, message: "Datoteka ni veljavna slika." },
+      });
     }
     expect(bucket.objects.size).toBe(0);
   });
@@ -160,14 +161,14 @@ describe("ingest of files that are not images", () => {
     const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]);
     const result = await ingest(jpeg, as_pdf);
 
-    expect(result).toMatchObject({ ok: false });
+    expect(result).toMatchObject({ status: "error" });
     expect(bucket.objects.size).toBe(0);
     expect(await db.select().from(Media)).toHaveLength(0);
   });
 
   test("a PDF with a few stray bytes before its header is still a PDF", async () => {
     const bytes = new TextEncoder().encode("\r\n%PDF-1.4 skeniran zapisnik");
-    expect(await ingest(bytes, as_pdf)).toMatchObject({ ok: true });
+    expect(await ingest(bytes, as_pdf)).toMatchObject({ status: "ok" });
   });
 
   test("a password-protected docx or xlsx is an OLE container, and still accepted", async () => {
@@ -177,7 +178,7 @@ describe("ingest of files that are not images", () => {
       ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
     ] as const) {
       const bytes = new Uint8Array([...ole, ...new TextEncoder().encode(ext)]);
-      expect(await ingest(bytes, { content_type, ext })).toMatchObject({ ok: true });
+      expect(await ingest(bytes, { content_type, ext })).toMatchObject({ status: "ok" });
     }
   });
 
@@ -193,9 +194,9 @@ describe("ingest of files that are not images", () => {
     for (const [content_type, ext, signature] of cases) {
       // The extension keeps the bytes of each case distinct, so none is a dedupe hit.
       const bytes = new Uint8Array([...signature, ...new TextEncoder().encode(ext)]);
-      expect(await ingest(bytes, { content_type, ext })).toMatchObject({ ok: true });
+      expect(await ingest(bytes, { content_type, ext })).toMatchObject({ status: "ok" });
       const wrong = new TextEncoder().encode(`plain text named .${ext}`);
-      expect(await ingest(wrong, { content_type, ext })).toMatchObject({ ok: false });
+      expect(await ingest(wrong, { content_type, ext })).toMatchObject({ status: "error" });
     }
   });
 });
@@ -237,8 +238,7 @@ describe("sweep_orphans", () => {
       created_at: hours_ago(500),
     });
 
-    const again = await ingest(bytes);
-    if (!again.ok) throw new Error(again.message);
+    const again = (await ingest(bytes)).unwrap();
 
     expect(again.media.id).toBe(old.id);
     expect(await media.sweep_orphans({ now: new Date() })).toBe(0);

@@ -22,7 +22,7 @@ export async function PUT(request: Request) {
     content_length: request.headers.get("content-length"),
     query: new URL(request.url).searchParams,
   });
-  if (!parsed.ok) return failure(parsed.rejection.status, parsed.rejection.message);
+  if (parsed.isErr()) return failure(parsed.error.status, parsed.error.message);
   if (!request.body) return failure(400, "Manjka vsebina datoteke.");
 
   const env = get_server_env();
@@ -31,10 +31,10 @@ export async function PUT(request: Request) {
     bucket: r2_media_bucket(env.MEDIA),
     images: images_inspector(env.IMAGES),
   });
-  const result = await media.ingest(request.body, parsed.upload);
-  if (!result.ok) return failure(400, result.message);
+  const result = await media.ingest(request.body, parsed.value);
+  if (result.isErr()) return failure(result.error.status, result.error.message);
 
-  const { id, ext, filename, size_bytes, width, height, thumbhash } = result.media;
+  const { id, ext, filename, size_bytes, width, height, thumbhash } = result.value.media;
   return Response.json({
     success: 1,
     file: {

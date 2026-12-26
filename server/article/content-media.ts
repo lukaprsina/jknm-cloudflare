@@ -1,7 +1,7 @@
-import { linked_media_id, MEDIA_ORIGIN } from "../../lib/media-url";
+import { linked_media_id, MEDIA_ORIGIN_PATTERN } from "../../lib/media-url";
 import type { ArticleContentType } from "../db/schema";
 
-const MEDIA_URL = new RegExp(`${MEDIA_ORIGIN.replace(/\./g, "\\.")}/[^"'\\s\\\\<>)]+`, "g");
+const MEDIA_URL = new RegExp(`${MEDIA_ORIGIN_PATTERN}/[^"'\\s\\\\<>)]+`, "g");
 
 /**
  * The `media` ids an article keeps in use: what its content references (each URL

@@ -1,25 +1,23 @@
+import { Result } from "better-result";
 import { and, eq, inArray, lt, notExists, sql } from "drizzle-orm";
+import { object_key } from "../../lib/media-url";
 import type { Db } from "../db";
 import { Media, MediaToArticles } from "../db/schema";
 import { ChecksumMismatch, NotAnImage, type ImageInspector, type MediaBucket } from "./ports";
-import { is_image, signature_of, type Upload } from "./upload-request";
+import { is_image, signature_of, type Upload, UploadRejected } from "./upload-request";
 
 export type MediaRow = typeof Media.$inferSelect;
 
-export type Ingested =
-  | {
-      ok: true;
-      media: MediaRow;
-      /** False when these bytes were already stored. */ created: boolean;
-    }
-  | { ok: false; message: string };
+export interface Ingested {
+  media: MediaRow;
+  /** False when these bytes were already stored. */
+  created: boolean;
+}
 
 /** How long an unlinked upload may wait for its article to be saved. */
 export const ORPHAN_GRACE_MS = 48 * 60 * 60 * 1000;
 
-const rejected = (message: string): Ingested => ({ ok: false, message });
-
-const key_of = ({ id, ext }: { id: string; ext: string }) => `${id}/original.${ext}`;
+const rejected = (message: string) => Result.err(new UploadRejected({ status: 400, message }));
 
 /** The first `length` bytes of a stream, or all of a shorter one; the rest is not read. */
 async function head_of(stream: ReadableStream<Uint8Array>, length: number) {
@@ -88,12 +86,15 @@ export function create_media({
     }
   }
 
-  async function ingest(body: ReadableStream, upload: Upload): Promise<Ingested> {
+  async function ingest(
+    body: ReadableStream,
+    upload: Upload,
+  ): Promise<Result<Ingested, UploadRejected>> {
     const existing = await claim(upload.sha256);
-    if (existing) return { ok: true, media: existing, created: false };
+    if (existing) return Result.ok({ media: existing, created: false });
 
     const id = crypto.randomUUID();
-    const key = key_of({ id, ext: upload.ext });
+    const key = object_key({ id, ext: upload.ext });
     let stored: { size: number };
     try {
       stored = await bucket.put(key, body, upload);
@@ -137,11 +138,11 @@ export function create_media({
       })
       .onConflictDoNothing({ target: Media.sha256 })
       .returning();
-    if (inserted) return { ok: true, media: inserted, created: true };
+    if (inserted) return Result.ok({ media: inserted, created: true });
 
     // The same bytes were committed by a concurrent upload; ours is the duplicate.
     await bucket.delete(key);
-    return { ok: true, media: (await claim(upload.sha256))!, created: false };
+    return Result.ok({ media: (await claim(upload.sha256))!, created: false });
   }
 
   /**
@@ -174,7 +175,7 @@ export function create_media({
         )
         .returning({ id: Media.id, ext: Media.ext });
     });
-    for (const row of swept) await bucket.delete(key_of(row));
+    for (const row of swept) await bucket.delete(object_key(row));
     return swept.length;
   }
 

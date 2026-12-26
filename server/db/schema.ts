@@ -191,7 +191,7 @@ export type ArticleKind = (typeof article_kind_enum.enumValues)[number];
 /**
  * A stored file. Immutable, so there is no `updated_at`; only a re-upload moves
  * `created_at`, which the orphan sweep measures its grace period from.
- * The object lives in R2 at `<id>/original.<ext>`; the URL is derived, never stored.
+ * The object lives in R2 at `object_key` (`lib/media-url.ts`); the URL is derived, never stored.
  */
 export const Media = pgTable(
   "media",
@@ -203,7 +203,7 @@ export const Media = pgTable(
     size_bytes: integer("size_bytes").notNull(),
     /** Of the stored bytes; media ingest reuses the existing row instead of inserting a dupe. */
     sha256: char("sha256", { length: 64 }).notNull().unique(),
-    /** Display size, after EXIF rotation; null for files that are not images. */
+    /** Natural size; null for files that are not images. */
     width: integer("width"),
     height: integer("height"),
     /** Base64 ThumbHash, the placeholder shown while the image loads. */

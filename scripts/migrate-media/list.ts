@@ -1,5 +1,5 @@
 /**
- * Step 2 of the migration (PLAN-media): which prod media rows get copied.
+ * Step 2 of the migration: which prod media rows get copied.
  * Reads the DB (a restored dump) and the thumbnail audit; writes
  * `<staging>/list.json`. Usage: vpx scripts/migrate-media/list.ts
  */
