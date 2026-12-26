@@ -1,13 +1,13 @@
 import { eq } from "drizzle-orm";
-import { pushSchema } from "drizzle-kit/api";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
+import { resolve_thumbnail } from "../article/article-rows";
 import { reconcile_media_to_articles } from "../article/reconcile-media";
 import type { Db } from "../db";
 import * as schema from "../db/schema";
 import { Article, Media, MediaToArticles } from "../db/schema";
-import { insert_media } from "../db/test-helpers";
+import { insert_media, push_schema } from "../db/test-helpers";
 import { create_media } from "./create-media";
 import { memory_bucket, png_inspector } from "./test-adapters";
 
@@ -34,8 +34,7 @@ describe.skipIf(!server_url)("saving while the orphan sweep runs", () => {
     url.pathname = name;
     pool = new Pool({ connectionString: url.href });
     db = drizzle(pool, { schema });
-    const { apply } = await pushSchema(schema, db as unknown as Parameters<typeof pushSchema>[1]);
-    await apply();
+    await push_schema(db);
   });
 
   afterAll(async () => {
@@ -102,6 +101,19 @@ describe.skipIf(!server_url)("saving while the orphan sweep runs", () => {
     expect(await sweep).toBe(0);
     expect(await links_of(article.id)).toHaveLength(1);
     expect(await db.select().from(Media).where(eq(Media.id, media.id))).toHaveLength(1);
+  });
+
+  test("a thumbnail chosen while the file is mid-deletion is cleared, not a failed save", async () => {
+    const { media } = await old_upload_and_article();
+    const sweeping = await held_transaction((tx) => tx.delete(Media).where(eq(Media.id, media.id)));
+
+    const chosen = db.transaction((tx) =>
+      resolve_thumbnail(tx, { image_url: media.url, unit: "%", x: 0, y: 0, width: 50, height: 50 }),
+    );
+    await blocked_or_done(chosen);
+    await sweeping.commit();
+
+    expect((await chosen).thumbnail_media_id).toBeNull();
   });
 
   test("a save that meets a file mid-deletion goes through without linking it", async () => {

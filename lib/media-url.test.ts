@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { image_src, lightbox_natural, media_id_of } from "./media-url";
+import { image_src, lightbox_natural, linked_media_id, media_id_of } from "./media-url";
 
 const ORIGIN = "https://gradivo.jknm.org";
 const KEY = "0b0f1c2e-1111-4222-8333-444455556666/original";
@@ -105,29 +105,44 @@ describe("media_id_of", () => {
     expect(media_id_of(`${ORIGIN}/${KEY}.pdf`)).toBe("0b0f1c2e-1111-4222-8333-444455556666");
   });
 
-  it("still names the file when a link adds a page, a query or a full stop", () => {
-    for (const suffix of ["#page=2", "?dl=1", "?dl=1#page=2", ".", ",", ";", ":", "!"]) {
-      expect(media_id_of(`${ORIGIN}/${KEY}.pdf${suffix}`)).toBe(
-        "0b0f1c2e-1111-4222-8333-444455556666",
-      );
+  it("is null for anything else: other hosts, variants, transformed URLs, odd paths", () => {
+    for (const url of [
+      "https://example.com/0b0f1c2e-1111-4222-8333-444455556666/original.jpg",
+      `${ORIGIN}/0b0f1c2e-1111-4222-8333-444455556666/800.jpeg`,
+      // A crop or a size taken from a transformed picture does not describe the stored one.
+      `${ORIGIN}/cdn-cgi/image/width=960/${KEY}.jpg`,
+      `${ORIGIN}/naslovna.jpg`,
+      `${ORIGIN}/${KEY}.jpg?x=1`,
+    ]) {
+      expect(media_id_of(url)).toBeNull();
+    }
+  });
+});
+
+describe("linked_media_id", () => {
+  const ID = "0b0f1c2e-1111-4222-8333-444455556666";
+
+  it("names the file however prose links it", () => {
+    for (const suffix of ["", "#page=2", "?dl=1", ".", ",", "&nbsp;", "»", "”", "…", "]", "/"]) {
+      expect(linked_media_id(`${ORIGIN}/${KEY}.pdf${suffix}`)).toBe(ID);
     }
   });
 
   it("names the source file of a pasted Cloudflare transform URL", () => {
-    expect(media_id_of(`${ORIGIN}/cdn-cgi/image/trim=0.1;0;0.5;0,width=960/${KEY}.jpg`)).toBe(
-      "0b0f1c2e-1111-4222-8333-444455556666",
-    );
+    for (const source of [`${KEY}.jpg`, `${ORIGIN}/${KEY}.jpg`]) {
+      const url = `${ORIGIN}/cdn-cgi/image/trim=0.1;0;0.5;0,width=960/${source}`;
+      expect(linked_media_id(url)).toBe(ID);
+    }
   });
 
-  it("is null for anything else: other hosts, variants, odd paths", () => {
+  it("is null for other hosts, variants and longer paths", () => {
     for (const url of [
-      "https://example.com/0b0f1c2e-1111-4222-8333-444455556666/original.jpg",
-      `${ORIGIN}/0b0f1c2e-1111-4222-8333-444455556666/800.jpeg`,
-      `${ORIGIN}/naslovna.jpg`,
+      `https://example.com/${KEY}.jpg`,
+      `${ORIGIN}/${ID}/800.jpeg`,
       `${ORIGIN}/${KEY}.jpg/800.jpeg`,
       `${ORIGIN}/${KEY}.jpg-kopija`,
     ]) {
-      expect(media_id_of(url)).toBeNull();
+      expect(linked_media_id(url)).toBeNull();
     }
   });
 });

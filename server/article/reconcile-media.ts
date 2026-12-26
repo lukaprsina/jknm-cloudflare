@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { media_id_of } from "../../lib/media-url";
+import { linked_media_id } from "../../lib/media-url";
 import type { DbTransaction } from "../db";
 import { Media, MediaToArticles, type ArticleContentType } from "../db/schema";
 import { media_urls_in_content } from "./content-media";
@@ -21,7 +21,7 @@ export async function reconcile_media_to_articles(
 ) {
   const wanted = new Set(
     media_urls_in_content(content)
-      .map(media_id_of)
+      .map(linked_media_id)
       .filter((id) => id !== null),
   );
   if (thumbnail_media_id) wanted.add(thumbnail_media_id);

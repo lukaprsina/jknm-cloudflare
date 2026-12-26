@@ -79,7 +79,7 @@ Layout/nav/footer, homepage keyset feed, `/novica/<slug>`, static pages, robots/
 
 ## 5. Media
 
-**Done** (branch `feat/media`). `media` table (immutable, URL derived from id and ext), `reconcile-media`, `create_media` and `sweep_orphans` in `server/media/`, `PUT /api/media` (streamed, `Content-Length` required, 100 MB / 20 MB caps, type allowlist), `MEDIA` and `IMAGES` bindings, `cdn-cgi/image` variants in `lib/media-url.ts`. The bucket is copied by `scripts/migrate-media/`, not Super Slurper; it is already in `jknm-media`, and the DB is built from the manifest at cutover. Still to do: attach `gradivo.jknm.org` and run `build-db.ts` at cutover, wire `sweep_orphans` into the cron (step 8).
+**Done** (branch `feat/media`). `media` table (immutable apart from `created_at`, which a re-upload refreshes; URL derived from id and ext), `reconcile-media`, `create_media` and `sweep_orphans` in `server/media/`, `PUT /api/media` (streamed, `Content-Length` required, 100 MB / 20 MB caps, type allowlist), `MEDIA` and `IMAGES` bindings, `cdn-cgi/image` variants in `lib/media-url.ts`. The bucket is copied by `scripts/migrate-media/`, not Super Slurper; it is already in `jknm-media`, and the DB is built from the manifest at cutover. Still to do: attach `gradivo.jknm.org` and run `build-db.ts` at cutover, wire `sweep_orphans` into the cron (step 8).
 
 ## 6. Admin and editor
 

@@ -86,8 +86,10 @@ export async function resolve_thumbnail(tx: DbTransaction, crop: ThumbnailCrop |
   if (!crop) return cleared;
 
   const id = media_id_of(crop.image_url);
-  const media =
-    id && (await tx.query.Media.findFirst({ where: eq(Media.id, id), columns: { id: true } }));
+  // Locked like reconcile's rows: the sweep waits for this save, or has already won.
+  const [media] = id
+    ? await tx.select({ id: Media.id }).from(Media).where(eq(Media.id, id)).for("key share")
+    : [];
   if (!media) return cleared;
 
   return {

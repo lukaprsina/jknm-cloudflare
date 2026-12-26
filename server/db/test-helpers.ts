@@ -7,12 +7,14 @@ import * as schema from "./schema";
 /** In-memory Postgres (pglite) with the schema pushed, for tests that need real query behaviour. */
 export async function create_test_db(): Promise<Db> {
   const database = drizzle(new PGlite(), { schema });
-  const { apply } = await pushSchema(
-    schema,
-    database as unknown as Parameters<typeof pushSchema>[1],
-  );
-  await apply();
+  await push_schema(database);
   return database;
+}
+
+/** Creates the schema in an empty database. */
+export async function push_schema(database: unknown) {
+  const { apply } = await pushSchema(schema, database as Parameters<typeof pushSchema>[1]);
+  await apply();
 }
 
 /** A `media` row for tests: a 1x1 JPEG unless `overrides` say otherwise. Returns the row and its stored URL. */

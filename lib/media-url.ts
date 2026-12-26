@@ -1,14 +1,18 @@
 /** Origin media is served from. Existing `content_json` has these URLs baked in. */
 export const MEDIA_ORIGIN = "https://gradivo.jknm.org";
 
+const ESCAPED_ORIGIN = MEDIA_ORIGIN.replace(/\./g, "\\.");
+const STORED_PATH =
+  "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/original\\.\\w+";
+
+const STORED_URL = new RegExp(`^${ESCAPED_ORIGIN}/${STORED_PATH}$`);
+
 /**
- * A stored file's URL, and the ways prose links it: with a `#page` or a query,
- * with the sentence's punctuation stuck to it, or through a pasted transform URL.
+ * A stored URL, plain or through a transform, with anything after it that does
+ * not make it another path: `#page`, a query, punctuation or an entity from prose.
  */
-const STORED_URL = new RegExp(
-  `^${MEDIA_ORIGIN.replace(/\./g, "\\.")}/(?:cdn-cgi/image/[^/]+/)?` +
-    `([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/original\\.\\w+` +
-    `(?:[?#].*|[.,;:!]+)?$`,
+const LINK = new RegExp(
+  `^${ESCAPED_ORIGIN}/(?:cdn-cgi/image/[^/]+/(?:${ESCAPED_ORIGIN}/)?)?${STORED_PATH}(?![\\w-]|/.)`,
 );
 
 /** Where a stored file is served from. */
@@ -16,9 +20,17 @@ export function media_url({ id, ext }: { id: string; ext: string }) {
   return `${MEDIA_ORIGIN}/${id}/original.${ext}`;
 }
 
-/** The `media` id a URL names, or null for any other URL (external images, variants). */
+/** The `media` id a stored URL names, or null for any other URL (external images, variants, transforms). */
 export function media_id_of(url: string): string | null {
   return STORED_URL.exec(url)?.[1] ?? null;
+}
+
+/**
+ * The `media` id a link in article content keeps in use. Looser than
+ * `media_id_of`: missing one lets the orphan sweep delete the file.
+ */
+export function linked_media_id(url: string): string | null {
+  return LINK.exec(url)?.[1] ?? null;
 }
 
 /** What the `media` row says about an image: display size (after EXIF rotation) and placeholder. Plain data. */
