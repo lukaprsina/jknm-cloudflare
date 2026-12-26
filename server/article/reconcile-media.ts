@@ -9,6 +9,9 @@ import { media_urls_in_content } from "./content-media";
  * references (each URL names its `media` id), then its thumbnail, so the orphan
  * sweep needs only this table. Ids with no row (external images, deleted media)
  * are skipped. The diff is minimal: re-saving unchanged content writes nothing.
+ *
+ * The media rows are locked against deletion until the transaction ends, so the
+ * orphan sweep cannot remove one between this lookup and the new link.
  */
 export async function reconcile_media_to_articles(
   tx: DbTransaction,
@@ -31,6 +34,7 @@ export async function reconcile_media_to_articles(
             .select({ id: Media.id })
             .from(Media)
             .where(inArray(Media.id, [...wanted]))
+            .for("key share")
         ).map((row) => row.id),
   );
   // Content order first, then the thumbnail.

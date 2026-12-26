@@ -105,13 +105,27 @@ describe("media_id_of", () => {
     expect(media_id_of(`${ORIGIN}/${KEY}.pdf`)).toBe("0b0f1c2e-1111-4222-8333-444455556666");
   });
 
-  it("is null for anything else: other hosts, variants, transformed URLs, odd paths", () => {
+  it("still names the file when a link adds a page, a query or a full stop", () => {
+    for (const suffix of ["#page=2", "?dl=1", "?dl=1#page=2", ".", ",", ";", ":", "!"]) {
+      expect(media_id_of(`${ORIGIN}/${KEY}.pdf${suffix}`)).toBe(
+        "0b0f1c2e-1111-4222-8333-444455556666",
+      );
+    }
+  });
+
+  it("names the source file of a pasted Cloudflare transform URL", () => {
+    expect(media_id_of(`${ORIGIN}/cdn-cgi/image/trim=0.1;0;0.5;0,width=960/${KEY}.jpg`)).toBe(
+      "0b0f1c2e-1111-4222-8333-444455556666",
+    );
+  });
+
+  it("is null for anything else: other hosts, variants, odd paths", () => {
     for (const url of [
       "https://example.com/0b0f1c2e-1111-4222-8333-444455556666/original.jpg",
       `${ORIGIN}/0b0f1c2e-1111-4222-8333-444455556666/800.jpeg`,
-      `${ORIGIN}/cdn-cgi/image/width=960/${KEY}.jpg`,
       `${ORIGIN}/naslovna.jpg`,
-      `${ORIGIN}/${KEY}.jpg?x=1`,
+      `${ORIGIN}/${KEY}.jpg/800.jpeg`,
+      `${ORIGIN}/${KEY}.jpg-kopija`,
     ]) {
       expect(media_id_of(url)).toBeNull();
     }

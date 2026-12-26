@@ -1,4 +1,4 @@
-import { and, eq, lt, notExists } from "drizzle-orm";
+import { and, eq, inArray, lt, notExists, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import { Media, MediaToArticles } from "../db/schema";
 import { ChecksumMismatch, type ImageInspector, type MediaBucket } from "./ports";
@@ -22,7 +22,7 @@ const rejected = (message: string): Ingested => ({ ok: false, message });
 const key_of = ({ id, ext }: { id: string; ext: string }) => `${id}/original.${ext}`;
 
 /**
- * Media storage: files go to the bucket, one immutable row each. `ingest`
+ * Media storage: files go to the bucket, one row each. `ingest`
  * stores an upload (once per distinct content); `sweep_orphans` removes
  * uploads no article ended up using.
  */
@@ -35,8 +35,18 @@ export function create_media({
   bucket: MediaBucket;
   images: ImageInspector;
 }) {
-  const by_hash = async (sha256: string) =>
-    (await db.select().from(Media).where(eq(Media.sha256, sha256)))[0];
+  /**
+   * The row already holding these bytes, on a fresh grace period: whoever uploads
+   * them again has not saved their article yet. The one write a row ever gets.
+   */
+  const claim = async (sha256: string) =>
+    (
+      await db
+        .update(Media)
+        .set({ created_at: sql`CURRENT_TIMESTAMP` })
+        .where(eq(Media.sha256, sha256))
+        .returning()
+    )[0];
 
   /** An image must be the format it claims; its size comes from Cloudflare, not the client. */
   async function inspect_image(key: string, upload: Upload) {
@@ -51,7 +61,7 @@ export function create_media({
   }
 
   async function ingest(body: ReadableStream, upload: Upload): Promise<Ingested> {
-    const existing = await by_hash(upload.sha256);
+    const existing = await claim(upload.sha256);
     if (existing) return { ok: true, media: existing, created: false };
 
     const id = crypto.randomUUID();
@@ -92,27 +102,39 @@ export function create_media({
 
     // The same bytes were committed by a concurrent upload; ours is the duplicate.
     await bucket.delete(key);
-    return { ok: true, media: (await by_hash(upload.sha256))!, created: false };
+    return { ok: true, media: (await claim(upload.sha256))!, created: false };
   }
 
   /**
    * Deletes media no article links (a thumbnail counts as a link), older than
-   * the grace period. The rows go first, in one statement, so a failure leaves a
-   * stray object but never a row pointing at nothing.
+   * the grace period. The rows go first, in one transaction, so a failure leaves
+   * a stray object but never a row pointing at nothing.
    */
   async function sweep_orphans({ now }: { now: Date }) {
     const cutoff = new Date(now.getTime() - ORPHAN_GRACE_MS);
-    const swept = await db
-      .delete(Media)
-      .where(
-        and(
-          lt(Media.created_at, cutoff),
-          notExists(
-            db.select().from(MediaToArticles).where(eq(MediaToArticles.media_id, Media.id)),
+    const orphaned = and(
+      lt(Media.created_at, cutoff),
+      notExists(db.select().from(MediaToArticles).where(eq(MediaToArticles.media_id, Media.id))),
+    );
+    const swept = await db.transaction(async (tx) => {
+      // Waits out any save that is linking one of these (its foreign key check locks the row).
+      const locked = await tx.select({ id: Media.id }).from(Media).where(orphaned).for("update");
+      if (locked.length === 0) return [];
+      // A second statement, so it sees the links those saves committed. One DELETE would
+      // not: it keeps its snapshot and cascades the new link away.
+      return tx
+        .delete(Media)
+        .where(
+          and(
+            inArray(
+              Media.id,
+              locked.map((row) => row.id),
+            ),
+            orphaned,
           ),
-        ),
-      )
-      .returning({ id: Media.id, ext: Media.ext });
+        )
+        .returning({ id: Media.id, ext: Media.ext });
+    });
     for (const row of swept) await bucket.delete(key_of(row));
     return swept.length;
   }

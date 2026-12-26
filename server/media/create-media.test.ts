@@ -153,6 +153,20 @@ describe("sweep_orphans", () => {
     expect(bucket.objects.size).toBe(1);
   });
 
+  test("keeps an old unlinked file that was just uploaded again, on a fresh grace period", async () => {
+    const bytes = png_bytes(10, 10);
+    const old = await insert_media(db, {
+      sha256: await sha256_hex(bytes),
+      created_at: hours_ago(500),
+    });
+
+    const again = await ingest(bytes);
+    if (!again.ok) throw new Error(again.message);
+
+    expect(again.media.id).toBe(old.id);
+    expect(await media.sweep_orphans({ now: new Date() })).toBe(0);
+  });
+
   test("keeps media an article links", async () => {
     const [article] = await db.insert(Article).values({ title: "A" }).returning();
     const linked = await stored_media(hours_ago(500));

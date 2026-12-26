@@ -189,7 +189,8 @@ export const article_kind_enum = pgEnum("article_kind", ["article", "content"]);
 export type ArticleKind = (typeof article_kind_enum.enumValues)[number];
 
 /**
- * A stored file. Immutable: a row is never updated, so there is no `updated_at`.
+ * A stored file. Immutable, so there is no `updated_at`; only a re-upload moves
+ * `created_at`, which the orphan sweep measures its grace period from.
  * The object lives in R2 at `<id>/original.<ext>`; the URL is derived, never stored.
  */
 export const Media = pgTable(

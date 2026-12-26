@@ -1,8 +1,14 @@
 /** Origin media is served from. Existing `content_json` has these URLs baked in. */
 export const MEDIA_ORIGIN = "https://gradivo.jknm.org";
 
+/**
+ * A stored file's URL, and the ways prose links it: with a `#page` or a query,
+ * with the sentence's punctuation stuck to it, or through a pasted transform URL.
+ */
 const STORED_URL = new RegExp(
-  `^${MEDIA_ORIGIN.replace(/\./g, "\\.")}/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/original\\.\\w+$`,
+  `^${MEDIA_ORIGIN.replace(/\./g, "\\.")}/(?:cdn-cgi/image/[^/]+/)?` +
+    `([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/original\\.\\w+` +
+    `(?:[?#].*|[.,;:!]+)?$`,
 );
 
 /** Where a stored file is served from. */
@@ -10,7 +16,7 @@ export function media_url({ id, ext }: { id: string; ext: string }) {
   return `${MEDIA_ORIGIN}/${id}/original.${ext}`;
 }
 
-/** The `media` id a stored URL names, or null for any other URL (external images, variants, transforms). */
+/** The `media` id a URL names, or null for any other URL (external images, variants). */
 export function media_id_of(url: string): string | null {
   return STORED_URL.exec(url)?.[1] ?? null;
 }
