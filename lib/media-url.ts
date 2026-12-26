@@ -3,8 +3,9 @@ export const MEDIA_ORIGIN = "https://gradivo.jknm.org";
 
 /** `MEDIA_ORIGIN` as a regex source. */
 export const MEDIA_ORIGIN_PATTERN = MEDIA_ORIGIN.replace(/\./g, "\\.");
-const STORED_PATH =
-  "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/original\\.\\w+";
+/** A `media` id as a regex source. */
+export const MEDIA_ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const STORED_PATH = `(${MEDIA_ID_PATTERN})/original\\.\\w+`;
 
 const STORED_URL = new RegExp(`^${MEDIA_ORIGIN_PATTERN}/${STORED_PATH}$`);
 

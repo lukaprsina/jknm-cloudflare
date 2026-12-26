@@ -1,4 +1,4 @@
-import { MEDIA_ORIGIN, type Crop } from "../../lib/media-url";
+import { MEDIA_ID_PATTERN, MEDIA_ORIGIN_PATTERN, type Crop } from "../../lib/media-url";
 
 /** Why a media row is not migrated. */
 export type DropReason = "replaced thumbnail" | "unused";
@@ -107,7 +107,7 @@ export function plan_thumbnail({
 
 /** Every media id anywhere in a stored link, whatever the rest of its path says. */
 const REFERENCE = new RegExp(
-  `${new URL(MEDIA_ORIGIN).host.replace(/\./g, "\\.")}/(?:[^"'\\s\\\\]*?/)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/`,
+  `${MEDIA_ORIGIN_PATTERN.replace("https://", "")}/(?:[^"'\\s\\\\]*?/)?(${MEDIA_ID_PATTERN})/`,
   "g",
 );
 
@@ -137,13 +137,26 @@ export function missing_media(
     });
 }
 
+/** How `ALLOW_REMOTE_DB` names a database. */
+export function database_name({
+  user,
+  host,
+  database,
+}: {
+  user?: string;
+  host: string;
+  database?: string;
+}) {
+  return `${user}@${host}/${database}`;
+}
+
 /**
- * `build-db.ts` drops tables. A remote database must be named in full
- * (`user@host/database`): Supabase projects share pooler hosts.
+ * `build-db.ts` drops tables. A remote database must be named in full:
+ * Supabase projects share pooler hosts.
  */
 export function may_rebuild(
-  { user, host, database }: { user?: string; host: string; database?: string },
+  target: Parameters<typeof database_name>[0],
   allowed: string | undefined,
 ) {
-  return ["localhost", "127.0.0.1"].includes(host) || allowed === `${user}@${host}/${database}`;
+  return ["localhost", "127.0.0.1"].includes(target.host) || allowed === database_name(target);
 }

@@ -26,7 +26,7 @@ import { reconcile_media_to_articles } from "../../server/article/reconcile-medi
 import * as schema from "../../server/db/schema";
 import { object_key } from "../../lib/media-url";
 import { AUDIT_DIR, STAGING_DIR, type ManifestEntry } from "./config";
-import { may_rebuild, missing_media, plan_thumbnail, unlinked_media } from "./plan";
+import { database_name, may_rebuild, missing_media, plan_thumbnail, unlinked_media } from "./plan";
 
 const database_url = process.env.DATABASE_URL;
 if (!database_url) throw new Error("Missing DATABASE_URL");
@@ -35,17 +35,19 @@ if (!database_url) throw new Error("Missing DATABASE_URL");
 // The client says what it would connect to, without connecting.
 const target = new Client({ connectionString: database_url });
 if (!may_rebuild(target, process.env.ALLOW_REMOTE_DB)) {
-  const name = `${target.user}@${target.host}/${target.database}`;
   throw new Error(
-    `${target.host} is not local: rerun with ALLOW_REMOTE_DB=${name} if it is a restored copy`,
+    `${target.host} is not local: rerun with ALLOW_REMOTE_DB=${database_name(target)} if it is a restored copy`,
   );
 }
 
 const read_json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const manifest: ManifestEntry[] = read_json(join(STAGING_DIR, "manifest.json"));
-const mapping: { article_id: string; source_media_id: string; rect_pct: number[] }[] = read_json(
-  join(AUDIT_DIR, "mapping.json"),
-);
+const mapping: {
+  article_id: string;
+  thumbnail_media_id: string;
+  source_media_id: string;
+  rect_pct: number[];
+}[] = read_json(join(AUDIT_DIR, "mapping.json"));
 const decisions: Record<string, string> = read_json(join(AUDIT_DIR, "decisions.json"));
 const audit: { entries: { article_id: string; thumbnail: { id: string } }[] } = read_json(
   join(AUDIT_DIR, "manifest.json"),
@@ -114,7 +116,11 @@ const changed_since_audit: string[] = [];
 const lost: string[] = [];
 const planned = articles.map((article) => {
   const { thumbnail_x: x, thumbnail_y: y, thumbnail_width, thumbnail_height } = article;
-  if (article.thumbnail_media_id === null) return { ...article, crop: null };
+  if (article.thumbnail_media_id === null) {
+    // Removed since the audit: nothing to apply, but worth a look.
+    if (audited.has(article.id)) changed_since_audit.push(article.id);
+    return { ...article, crop: null };
+  }
   const next = plan_thumbnail({
     thumbnail_media_id: article.thumbnail_media_id,
     crop:
@@ -122,7 +128,7 @@ const planned = articles.map((article) => {
         ? null
         : { x, y, width: thumbnail_width, height: thumbnail_height },
     custom_file: article.uploaded_custom_thumbnail ?? false,
-    audited_id: audited.get(article.id),
+    audited_id: mapped.get(article.id)?.thumbnail_media_id ?? audited.get(article.id),
     mapping: mapped.get(article.id),
     decision: decisions[article.id],
   });
@@ -216,7 +222,7 @@ console.log({
   media: manifest.length,
   rotated,
   thumbnails: tally,
-  "thumbnails changed since the audit, kept": changed_since_audit,
+  "thumbnails changed or removed since the audit": changed_since_audit,
   "thumbnails set to null, by article status": dropped_by_status,
   articles: articles.length,
 });
