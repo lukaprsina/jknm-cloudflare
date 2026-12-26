@@ -27,6 +27,14 @@ export function select_media<Row extends { id: string }>({
 }
 
 /**
+ * The migrated rows with no article link. They keep their old `created_at`, so
+ * the first orphan sweep would delete them; there should be none.
+ */
+export function unlinked_media<Row extends { id: string }>(migrated: Row[], linked: Set<string>) {
+  return migrated.filter((row) => !linked.has(row.id));
+}
+
+/**
  * The natural size (see GLOSSARY): EXIF orientations 5 to 8 are quarter turns,
  * which browsers and Cloudflare apply, so width and height swap.
  */

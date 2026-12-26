@@ -81,4 +81,12 @@ describe("parse_upload_request", () => {
     expect(parse({ type: "image/jpeg", thumbhash: "<script>" })).toMatchObject({ ok: false });
     expect(parse({ type: "image/jpeg", thumbhash: "A".repeat(200) })).toMatchObject({ ok: false });
   });
+
+  test("a thumbhash that does not decode is rejected, since pages decode it while rendering", () => {
+    // Nine base64 characters are one too many for two groups of four.
+    expect(parse({ type: "image/jpeg", thumbhash: "A".repeat(9) })).toMatchObject({
+      ok: false,
+      rejection: { status: 400 },
+    });
+  });
 });

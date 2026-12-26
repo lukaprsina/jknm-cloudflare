@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { natural_size, select_media } from "./plan";
+import { natural_size, select_media, unlinked_media } from "./plan";
 
 const row = (id: string) => ({ id });
 
@@ -17,6 +17,15 @@ describe("select_media", () => {
         ["orphan", "unused"],
       ]),
     );
+  });
+});
+
+describe("unlinked_media", () => {
+  it("lists the migrated files no article links, which the first orphan sweep would delete", () => {
+    const migrated = [row("in-content"), row("forgotten"), row("thumbnail")];
+    expect(unlinked_media(migrated, new Set(["in-content", "thumbnail", "not-migrated"]))).toEqual([
+      row("forgotten"),
+    ]);
   });
 });
 

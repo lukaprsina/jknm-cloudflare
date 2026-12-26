@@ -11,6 +11,43 @@ const ALLOWED_TYPES = {
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
 } as const;
 
+type AllowedType = keyof typeof ALLOWED_TYPES;
+
+/** Old Office files are OLE containers, new ones are zips. */
+const OLE = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
+const ZIP = "PK\x03\x04";
+
+/**
+ * The bytes a file of each non-image type must carry; images are checked by
+ * Cloudflare instead. PDF readers accept a header anywhere in the first 1024 bytes.
+ */
+const SIGNATURES: Record<
+  Exclude<AllowedType, `image/${string}`>,
+  { bytes: string; within: number }
+> = {
+  "application/pdf": { bytes: "%PDF-", within: 1024 },
+  "application/msword": { bytes: OLE, within: OLE.length },
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+    bytes: ZIP,
+    within: ZIP.length,
+  },
+  "application/vnd.ms-excel": { bytes: OLE, within: OLE.length },
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+    bytes: ZIP,
+    within: ZIP.length,
+  },
+};
+
+/** How much of a non-image file to read, and whether that much looks like its type. */
+export function signature_of(content_type: string) {
+  const { bytes, within } = SIGNATURES[content_type as keyof typeof SIGNATURES];
+  return {
+    length: within,
+    // latin1 maps each byte to one character, so binary signatures compare as strings.
+    matches: (head: Uint8Array) => String.fromCharCode(...head.subarray(0, within)).includes(bytes),
+  };
+}
+
 /** Cloudflare's request-body limit on our plan. */
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -45,6 +82,15 @@ const SHA256 = /^[0-9a-f]{64}$/;
 /** A ThumbHash is 25 to 35 bytes, so at most 48 base64 characters. */
 const THUMBHASH = /^[A-Za-z0-9+/]{8,48}={0,2}$/;
 
+function decodes(base64: string) {
+  try {
+    atob(base64);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Checks the upload before any byte is read. R2 needs the body length up
  * front, so `Content-Length` is required; the client sends the file's SHA-256
@@ -61,7 +107,7 @@ export function parse_upload_request({
   if (!Object.hasOwn(ALLOWED_TYPES, content_type)) {
     return reject(415, "Ta vrsta datoteke ni dovoljena.");
   }
-  const ext = ALLOWED_TYPES[content_type as keyof typeof ALLOWED_TYPES];
+  const ext = ALLOWED_TYPES[content_type as AllowedType];
   const image = is_image(content_type);
 
   if (content_length === null) return reject(411, "Manjka velikost datoteke.");
@@ -77,7 +123,7 @@ export function parse_upload_request({
   if (filename === "" || filename.length > 255) return reject(400, "Neveljavno ime datoteke.");
 
   const thumbhash = image ? query.get("thumbhash") : null;
-  if (thumbhash !== null && !THUMBHASH.test(thumbhash)) {
+  if (thumbhash !== null && !(THUMBHASH.test(thumbhash) && decodes(thumbhash))) {
     return reject(400, "Neveljaven predogled slike.");
   }
 

@@ -1,8 +1,8 @@
 import { and, eq, inArray, lt, notExists, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import { Media, MediaToArticles } from "../db/schema";
-import { ChecksumMismatch, type ImageInspector, type MediaBucket } from "./ports";
-import { is_image, type Upload } from "./upload-request";
+import { ChecksumMismatch, NotAnImage, type ImageInspector, type MediaBucket } from "./ports";
+import { is_image, signature_of, type Upload } from "./upload-request";
 
 export type MediaRow = typeof Media.$inferSelect;
 
@@ -20,6 +20,22 @@ export const ORPHAN_GRACE_MS = 48 * 60 * 60 * 1000;
 const rejected = (message: string): Ingested => ({ ok: false, message });
 
 const key_of = ({ id, ext }: { id: string; ext: string }) => `${id}/original.${ext}`;
+
+/** The first `length` bytes of a stream, or all of a shorter one; the rest is not read. */
+async function head_of(stream: ReadableStream<Uint8Array>, length: number) {
+  const head = new Uint8Array(length);
+  let filled = 0;
+  const reader = stream.getReader();
+  while (filled < length) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const part = value.subarray(0, length - filled);
+    head.set(part, filled);
+    filled += part.length;
+  }
+  await reader.cancel();
+  return head.subarray(0, filled);
+}
 
 /**
  * Media storage: files go to the bucket, one row each. `ingest`
@@ -48,15 +64,27 @@ export function create_media({
         .returning()
     )[0];
 
-  /** An image must be the format it claims; its size comes from Cloudflare, not the client. */
-  async function inspect_image(key: string, upload: Upload) {
+  async function read_back(key: string) {
     const stored = await bucket.get(key);
     if (!stored) throw new Error(`${key} vanished after upload`);
+    return stored;
+  }
+
+  /** A file that is not an image must still look like its type: dedupe would keep a wrong one. */
+  async function is_its_type(key: string, content_type: string) {
+    const signature = signature_of(content_type);
+    return signature.matches(await head_of(await read_back(key), signature.length));
+  }
+
+  /** An image must be the format it claims; its size comes from Cloudflare, not the client. */
+  async function inspect_image(key: string, upload: Upload) {
+    const stored = await read_back(key);
     try {
       const info = await images.info(stored);
       return info.content_type === upload.content_type ? info : null;
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof NotAnImage) return null;
+      throw error;
     }
   }
 
@@ -77,12 +105,23 @@ export function create_media({
     }
 
     const image = is_image(upload.content_type);
-    const size = image ? await inspect_image(key, upload) : null;
-    if (image && !size) {
+    let size: Awaited<ReturnType<typeof inspect_image>> = null;
+    let valid: boolean;
+    try {
+      if (image) size = await inspect_image(key, upload);
+      valid = image ? size !== null : await is_its_type(key, upload.content_type);
+    } catch (error) {
+      // No row yet, so the sweep would never find this object.
       await bucket.delete(key);
-      return rejected("Datoteka ni veljavna slika.");
+      throw error;
+    }
+    if (!valid) {
+      await bucket.delete(key);
+      return rejected(image ? "Datoteka ni veljavna slika." : "Datoteka ne ustreza izbrani vrsti.");
     }
 
+    // A failed insert keeps the object: it may have committed, and a stray object
+    // is the lesser harm next to a row without one.
     const [inserted] = await db
       .insert(Media)
       .values({

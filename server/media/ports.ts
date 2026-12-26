@@ -20,7 +20,16 @@ export class ChecksumMismatch extends Error {
   }
 }
 
-/** What Cloudflare Images reports about an image; rejects for anything that is not one. */
+export class NotAnImage extends Error {
+  constructor() {
+    super("Not an image Cloudflare can read.");
+  }
+}
+
+/**
+ * What Cloudflare Images reports about an image. Rejects with `NotAnImage` for
+ * anything that is not one; any other rejection says nothing about the file.
+ */
 export interface ImageInspector {
   info(body: ReadableStream): Promise<{ content_type: string; width: number; height: number }>;
 }

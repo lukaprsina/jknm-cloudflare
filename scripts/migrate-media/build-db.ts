@@ -8,7 +8,7 @@
  *    image plus a crop, the 34 in `decisions.json` keep their pre-cropped file
  *    (no crop, or `trim` would crop twice), a thumbnail whose row was not
  *    migrated becomes null
- *  - `media_to_articles` is rebuilt for every article
+ *  - `media_to_articles` is rebuilt for every article, and must link every new media row
  *  - the schema must end up with nothing left for `push` to change
  *
  * Usage: DATABASE_URL=postgres://… vpx scripts/migrate-media/build-db.ts
@@ -22,6 +22,7 @@ import { Pool } from "pg";
 import { reconcile_media_to_articles } from "../../server/article/reconcile-media";
 import * as schema from "../../server/db/schema";
 import { AUDIT_DIR, STAGING_DIR, type ManifestEntry } from "./config";
+import { unlinked_media } from "./plan";
 
 const database_url = process.env.DATABASE_URL;
 if (!database_url) throw new Error("Missing DATABASE_URL");
@@ -183,7 +184,22 @@ for (const article of articles) {
   );
 }
 
-// 7. Nothing left over.
+// 7. Every migrated file is linked: the sweep would delete the others at once.
+const linked = await db
+  .selectDistinct({ id: schema.MediaToArticles.media_id })
+  .from(schema.MediaToArticles);
+const unlinked = unlinked_media(manifest, new Set(linked.map(({ id }) => id)));
+if (unlinked.length > 0) {
+  throw new Error(
+    [
+      `${unlinked.length} migrated files have no article link. Fix the link matching, or leave`,
+      "them out of the manifest if they are really unused, then rerun on a fresh restore:",
+      ...unlinked.map(({ id, ext, filename }) => `  ${id}/original.${ext} (${filename})`),
+    ].join("\n"),
+  );
+}
+
+// 8. Nothing left over.
 if (!push().includes("No changes detected")) throw new Error("schema differs from schema.ts");
 const checks = await rows<{ conname: string }>(
   sql`select conname from pg_constraint where conrelid = 'media'::regclass and conname = 'media_has_both_sizes'`,
