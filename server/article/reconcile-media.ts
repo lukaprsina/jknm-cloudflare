@@ -5,7 +5,7 @@ import { media_ids_used } from "./content-media";
 
 /**
  * Makes `media_to_articles` mirror the media an article uses: what its content
- * references (each URL names its `media` id), then its thumbnail, so the orphan
+ * references (each URL names its `media` id) and its thumbnail, so the orphan
  * sweep needs only this table. Ids with no row (external images, deleted media)
  * are skipped. The diff is minimal: re-saving unchanged content writes nothing.
  *
@@ -20,7 +20,7 @@ export async function reconcile_media_to_articles(
 ) {
   const wanted = media_ids_used(content, thumbnail_media_id);
 
-  const existing = new Set(
+  const desired =
     wanted.size === 0
       ? []
       : (
@@ -29,39 +29,21 @@ export async function reconcile_media_to_articles(
             .from(Media)
             .where(inArray(Media.id, [...wanted]))
             .for("key share")
-        ).map((row) => row.id),
-  );
-  // Content order first, then the thumbnail.
-  const desired = new Map<string, number>(); // media_id -> order
-  for (const id of wanted) if (existing.has(id)) desired.set(id, desired.size);
+        ).map((row) => row.id);
+  const current = (
+    await tx
+      .select({ media_id: MediaToArticles.media_id })
+      .from(MediaToArticles)
+      .where(eq(MediaToArticles.article_id, article_id))
+  ).map((row) => row.media_id);
 
-  const current = new Map(
-    (
-      await tx
-        .select({ media_id: MediaToArticles.media_id, order: MediaToArticles.order })
-        .from(MediaToArticles)
-        .where(eq(MediaToArticles.article_id, article_id))
-    ).map((row) => [row.media_id, row.order]),
-  );
-
-  const to_insert = [...desired].filter(([id]) => !current.has(id));
-  const to_update = [...desired].filter(
-    ([id, order]) => current.has(id) && current.get(id) !== order,
-  );
-  const to_delete = [...current.keys()].filter((id) => !desired.has(id));
+  const to_insert = desired.filter((id) => !current.includes(id));
+  const to_delete = current.filter((id) => !desired.includes(id));
 
   if (to_insert.length > 0) {
     await tx
       .insert(MediaToArticles)
-      .values(to_insert.map(([media_id, order]) => ({ article_id, media_id, order })));
-  }
-  for (const [media_id, order] of to_update) {
-    await tx
-      .update(MediaToArticles)
-      .set({ order })
-      .where(
-        and(eq(MediaToArticles.article_id, article_id), eq(MediaToArticles.media_id, media_id)),
-      );
+      .values(to_insert.map((media_id) => ({ article_id, media_id })));
   }
   if (to_delete.length > 0) {
     await tx

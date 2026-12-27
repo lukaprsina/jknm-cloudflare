@@ -323,7 +323,6 @@ export const MediaToArticles = pgTable(
     media_id: uuid("media_id")
       .notNull()
       .references(() => Media.id, { onDelete: "cascade" }),
-    order: integer("order").default(0).notNull(),
   },
   (media_to_articles) => ({
     compoundKey: primaryKey({

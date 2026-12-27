@@ -106,14 +106,14 @@ describe("save", () => {
 const image_block = (url: string) => ({ type: "image", data: { file: { url } } });
 const paragraph = (text: string) => ({ blocks: [{ type: "paragraph", data: { text } }] });
 
-/** The media an article keeps from the orphan sweep, in order. */
+/** The media an article keeps from the orphan sweep. */
 const links = async (db: Db, article_id: string) =>
   (await db.select().from(MediaToArticles).where(eq(MediaToArticles.article_id, article_id)))
-    .sort((a, b) => a.order - b.order)
-    .map((link) => link.media_id);
+    .map((link) => link.media_id)
+    .sort();
 
 describe("media reconciliation", () => {
-  test("each save links exactly the media its content references, in block order", async () => {
+  test("each save links exactly the media its content references", async () => {
     const { db, articles } = await setup();
     const a = await insert_media(db);
     const b = await insert_media(db);
@@ -126,7 +126,7 @@ describe("media reconciliation", () => {
       });
 
     await save([image_block(a.url), image_block(b.url)]);
-    expect(await links(db, draft.id)).toEqual([a.id, b.id]);
+    expect(await links(db, draft.id)).toEqual([a.id, b.id].sort());
 
     await save([image_block(b.url), image_block("https://elsewhere.test/x.jpg")]);
     expect(await links(db, draft.id)).toEqual([b.id]);
@@ -135,7 +135,7 @@ describe("media reconciliation", () => {
     expect(await links(db, draft.id)).toEqual([]);
   });
 
-  test("the thumbnail's media is linked after the content's, and unlinked when the thumbnail goes", async () => {
+  test("the thumbnail's media is linked too, and unlinked when the thumbnail goes", async () => {
     const { db, articles } = await setup();
     const a = await insert_media(db);
     const cover = await insert_media(db);
@@ -161,7 +161,7 @@ describe("media reconciliation", () => {
       });
 
     await save(cover.url);
-    expect(await links(db, draft.id)).toEqual([a.id, cover.id]);
+    expect(await links(db, draft.id)).toEqual([a.id, cover.id].sort());
 
     await save();
     expect(await links(db, draft.id)).toEqual([a.id]);

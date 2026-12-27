@@ -9,7 +9,7 @@ The old site edits articles in EditorJS and stores its block list in `content_js
 
 ## Consequences
 
-- Everything that reads `content_json` moves to the new shape: the public renderer, excerpt, gallery, media URL handling and reconciliation.
-- Every block type in `lib/stored-block.ts` needs a node and a conversion, and the conversion must be checked against all production content.
+- On the site, only `lib/prepare-article.ts` knows the stored block format, so only it moves to the new shape. The renderer, lightbox and excerpt read its prepared blocks. Reconciliation searches the serialized content for media URLs, which works on any JSON; the node and link attributes must keep holding those URLs. `scripts/audit-content.ts` walks the blocks too and needs the same change.
+- Every block type `lib/prepare-article.ts` parses needs a node and a conversion, and the conversion must be checked against all production content.
 - The document holds the body only. The title lives in its column, so the editor needs its own title field; `build-db.ts` already takes the old H1 out of the content.
 - Conversion is part of building the new database from a dump at cutover. The Vercel site's database keeps the EditorJS shape.

@@ -1,40 +1,38 @@
 import { describe, expect, test } from "vite-plus/test";
-import { media_urls_in_content } from "./content-media";
+import { media_ids_used } from "./content-media";
 
-const CDN = "https://gradivo.jknm.org";
+const A = "0000000a-0000-4000-8000-000000000000";
+const B = "0000000b-0000-4000-8000-000000000000";
+const url = (id: string, ext = "jpg") => `https://gradivo.jknm.org/${id}/original.${ext}`;
+const used = (...blocks: { type: string; data: object }[]) => [...media_ids_used({ blocks }, null)];
 
-describe("media_urls_in_content", () => {
-  test("no content references no media", () => {
-    expect(media_urls_in_content(null)).toEqual([]);
-    expect(media_urls_in_content({ blocks: [] })).toEqual([]);
+describe("media_ids_used", () => {
+  test("no content uses no media", () => {
+    expect([...media_ids_used(null, null)]).toEqual([]);
+    expect(used()).toEqual([]);
   });
 
-  test("image and attachment blocks come in block order, without duplicates", () => {
-    const content = {
-      blocks: [
-        { type: "image", data: { file: { url: `${CDN}/a.jpg` } } },
-        { type: "paragraph", data: { text: "x" } },
-        { type: "attaches", data: { file: { url: `${CDN}/b.pdf` } } },
-        { type: "image", data: { file: { url: `${CDN}/a.jpg` } } },
-      ],
-    };
-    expect(media_urls_in_content(content)).toEqual([`${CDN}/a.jpg`, `${CDN}/b.pdf`]);
+  test("images and attachments count", () => {
+    const image = { type: "image", data: { file: { url: url(A) } } };
+    const attachment = { type: "attaches", data: { file: { url: url(B, "pdf") } } };
+    expect(used(image, attachment).sort()).toEqual([A, B]);
   });
 
-  test("a PDF linked from prose counts, after the block media", () => {
-    const content = {
-      blocks: [
-        { type: "paragraph", data: { text: `<a href="${CDN}/zapisnik.pdf">zapisnik</a>` } },
-        { type: "image", data: { file: { url: `${CDN}/a.jpg` } } },
-      ],
-    };
-    expect(media_urls_in_content(content)).toEqual([`${CDN}/a.jpg`, `${CDN}/zapisnik.pdf`]);
+  test("a PDF linked from prose counts", () => {
+    const text = `<a href="${url(A, "pdf")}">zapisnik</a>`;
+    expect(used({ type: "paragraph", data: { text } })).toEqual([A]);
+  });
+
+  test("a file in a block the site cannot render counts", () => {
+    expect(used({ type: "mystery", data: { deep: [{ src: url(A) }] } })).toEqual([A]);
+  });
+
+  test("the thumbnail counts without any content", () => {
+    expect([...media_ids_used(null, A)]).toEqual([A]);
   });
 
   test("links to other hosts are not media", () => {
-    const content = {
-      blocks: [{ type: "paragraph", data: { text: `<a href="https://example.com/x.pdf">x</a>` } }],
-    };
-    expect(media_urls_in_content(content)).toEqual([]);
+    const text = `<a href="https://example.com/${A}/original.pdf">x</a>`;
+    expect(used({ type: "paragraph", data: { text } })).toEqual([]);
   });
 });
