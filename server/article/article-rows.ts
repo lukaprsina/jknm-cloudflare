@@ -1,8 +1,8 @@
-import { asc, eq, type SQL } from "drizzle-orm";
+import { asc, type SQL } from "drizzle-orm";
 import { PUBLIC_AUTHOR_COLUMNS } from "../author/public-shape";
-import { media_id_of } from "../../lib/media-url";
+import type { Crop } from "../../lib/media-url";
 import type { Db, DbTransaction } from "../db";
-import { Article, ArticlesToAuthors, Media } from "../db/schema";
+import { Article, ArticlesToAuthors } from "../db/schema";
 
 export type ArticleRow = typeof Article.$inferSelect;
 
@@ -39,44 +39,14 @@ export function find_article_with_relations(executor: Db | DbTransaction, where:
   return executor.query.Article.findFirst({ where, with: ARTICLE_RELATIONS });
 }
 
-/** A crop of an image, in percent of the image, as the editor reports it. */
-export interface ThumbnailCrop {
-  image_url: string;
-  unit: "%";
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/**
- * The thumbnail columns for a crop. The crop names its image by URL; media we
- * did not upload (an external URL) has no row and clears the thumbnail.
- */
-export async function resolve_thumbnail(tx: DbTransaction, crop: ThumbnailCrop | undefined) {
-  const cleared = {
-    thumbnail_media_id: null,
-    thumbnail_x: null,
-    thumbnail_y: null,
-    thumbnail_width: null,
-    thumbnail_height: null,
-  };
-  if (!crop) return cleared;
-
-  const id = media_id_of(crop.image_url);
-  // Locked like reconcile's rows: the sweep waits for this save, or has already won.
-  const [media] = id
-    ? await tx.select({ id: Media.id }).from(Media).where(eq(Media.id, id)).for("key share")
-    : [];
-  if (!media) return cleared;
-
-  return {
-    thumbnail_media_id: media.id,
-    thumbnail_x: crop.x,
-    thumbnail_y: crop.y,
-    thumbnail_width: crop.width,
-    thumbnail_height: crop.height,
-  };
+/** The thumbnail's crop, or null when the whole image is shown. The columns are all set or all null. */
+export function stored_crop(
+  row: Pick<ArticleRow, "thumbnail_x" | "thumbnail_y" | "thumbnail_width" | "thumbnail_height">,
+): Crop | null {
+  const { thumbnail_x: x, thumbnail_y: y, thumbnail_width: width, thumbnail_height: height } = row;
+  return x !== null && y !== null && width !== null && height !== null
+    ? { x, y, width, height }
+    : null;
 }
 
 /**

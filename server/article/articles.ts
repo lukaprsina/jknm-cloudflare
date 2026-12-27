@@ -1,36 +1,27 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { Db, DbTransaction } from "../db";
-import { Article, ArticlesToAuthors, type ArticleContentType } from "../db/schema";
+import { Article, ArticlesToAuthors } from "../db/schema";
 import { resilient, type PublicChanged } from "../public-changed";
 import {
   find_article_with_relations,
   found,
   one,
-  resolve_thumbnail,
   version_columns,
   type ArticleRow,
-  type ThumbnailCrop,
   type VersionColumns,
 } from "./article-rows";
+import { draft_columns, to_draft, type Draft } from "./draft";
 import { reconcile_media_to_articles } from "./reconcile-media";
 import { resolve_publish_slug } from "./slug";
 
-export interface ArticleInput {
-  /** Plain text, and the only place the title is kept: the content holds just the body. */
-  title: string;
-  content?: ArticleContentType | null;
-  thumbnail_crop?: ThumbnailCrop;
-  published_at?: Date;
-}
-
 interface EditInput {
   article_id: string;
-  article: ArticleInput;
-  author_ids: number[];
+  draft: Draft;
 }
 
 /** The statuses each command accepts. A published article changes only through a revision. */
 const ALLOWED_STATUSES = {
+  load: ["draft"],
   save: ["draft"],
   publish: ["draft"],
   discard: ["draft"],
@@ -108,22 +99,16 @@ async function stored_version(tx: DbTransaction, article: ArticleRow): Promise<V
   };
 }
 
-/** A draft with an edit applied. Omitted content and an omitted date keep the stored ones. */
-async function edited_version(
-  tx: DbTransaction,
-  draft: ArticleRow,
-  { article, author_ids }: EditInput,
-): Promise<Version> {
-  return {
-    columns: {
-      ...version_columns(draft),
-      title: article.title.trim(),
-      content_json: article.content ?? draft.content_json,
-      published_at: article.published_at ?? draft.published_at,
-      ...(await resolve_thumbnail(tx, article.thumbnail_crop)),
-    },
-    author_ids,
-  };
+/** The version a draft's row holds once an edit is applied to it. */
+const edited_version = (row: ArticleRow, { draft }: EditInput): Version => ({
+  columns: { ...version_columns(row), ...draft_columns(draft) },
+  author_ids: draft.author_ids,
+});
+
+async function load_draft(executor: Db | DbTransaction, article_id: string) {
+  const article = found(await find_article_with_relations(executor, eq(Article.id, article_id)));
+  assert_can("load", article);
+  return to_draft(article);
 }
 
 /** Makes a row hold a version: its columns, authors and media links. */
@@ -173,17 +158,22 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
       );
     },
 
+    /** What the editor opens. Only a draft: a published article is edited through a revision. */
+    async load(article_id: string) {
+      return load_draft(db, article_id);
+    },
+
     /**
-     * Saves a draft. `published_at` doubles as "the date this piece will be
-     * published under", so a picked date survives closing the editor; until one
-     * is picked the draft has none.
+     * Replaces everything a draft holds, and returns it as stored. Fails when
+     * the thumbnail's media does not exist (its foreign key), rather than
+     * dropping the thumbnail unnoticed.
      */
     async save(input: EditInput) {
       return db.transaction(async (tx) => {
         const { article: draft } = await lock_with_source(tx, input.article_id);
         assert_can("save", draft);
-        await write_version(tx, draft.id, await edited_version(tx, draft, input));
-        return find_article_with_relations(tx, eq(Article.id, draft.id));
+        await write_version(tx, draft.id, edited_version(draft, input));
+        return load_draft(tx, draft.id);
       });
     },
 
@@ -198,7 +188,7 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
         assert_can("publish", draft);
         if (source) assert_can("revise", source);
 
-        const next = await edited_version(tx, draft, input);
+        const next = edited_version(draft, input);
         if (!next.columns.title) throw new Error("Cannot publish an article without a title");
         next.columns.published_at ??= new Date();
 

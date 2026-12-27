@@ -3,7 +3,9 @@ import { eq, getTableColumns } from "drizzle-orm";
 import { create_test_db, insert_club_page, insert_media } from "../db/test-helpers";
 import { Article, Author, MediaToArticles, users } from "../db/schema";
 import { VERSION_COLUMNS } from "./article-rows";
+import type { Draft } from "./draft";
 import { create_articles } from "./articles";
+import { edit, EMPTY_DRAFT } from "./test-helpers";
 
 async function setup() {
   const db = await create_test_db();
@@ -39,6 +41,38 @@ async function add_authors(db: Db, names: string[]) {
   return rows.map((row) => row.id);
 }
 
+describe("load", () => {
+  test.each([
+    ["cropped", { x: 100 / 3, y: 0.1, width: 200 / 3, height: 37.5 }],
+    ["uncropped", null],
+  ])("saving what was loaded changes nothing, with a thumbnail that is %s", async (_, crop) => {
+    const { db, articles } = await setup();
+    const [ana, bor] = await add_authors(db, ["Ana", "Bor"]);
+    const cover = await insert_media(db);
+    const { id: article_id } = await articles.create({ title: "Jama" }, "admin");
+    await articles.save({
+      article_id,
+      draft: {
+        title: "Velika jama",
+        content: paragraph("Pozdravljeni"),
+        published_at: new Date("2026-08-12T00:00:00Z"),
+        thumbnail: { media_id: cover.id, crop },
+        author_ids: [bor!, ana!],
+      },
+    });
+    const { updated_at: _before, ...before } = await row_of(db, article_id);
+
+    const loaded = await articles.load(article_id);
+    expect(await articles.save({ article_id, draft: loaded })).toEqual(loaded);
+
+    const { updated_at: _after, ...after } = await row_of(db, article_id);
+    expect(after).toEqual(before);
+    expect(loaded.author_ids).toEqual([bor, ana]);
+    expect(loaded.thumbnail).toMatchObject({ media_id: cover.id });
+    expect(loaded.thumbnail?.crop === null).toBe(crop === null);
+  });
+});
+
 describe("save", () => {
   test("stores title and content, orders authors as given, and leaves the draft undated", async () => {
     const { db, articles } = await setup();
@@ -46,60 +80,47 @@ describe("save", () => {
     const draft = await articles.create({ title: "Jama" }, "admin");
     const content = { blocks: [{ type: "paragraph", data: { text: "Pozdravljeni" } }] };
 
-    const saved = await articles.save({
-      article_id: draft.id,
-      article: { title: "Velika jama", content },
-      author_ids: [bor!, ana!],
-    });
+    const saved = await articles.save(
+      await edit(articles, draft.id, { title: "Velika jama", content, author_ids: [bor!, ana!] }),
+    );
 
-    expect(saved?.title).toBe("Velika jama");
-    expect(saved?.content_json).toEqual(content);
-    expect(saved?.published_at).toBeNull();
-    expect(saved?.articles_to_authors.map((rel) => rel.author.first_name)).toEqual(["Bor", "Ana"]);
+    expect(saved).toEqual({
+      title: "Velika jama",
+      content,
+      published_at: null,
+      thumbnail: null,
+      author_ids: [bor, ana],
+    });
   });
 
-  test("keeps stored content and a picked date when a later save omits them", async () => {
+  test("a picked date can be cleared again", async () => {
     const { articles } = await setup();
-    const draft = await articles.create({ title: "Jama" }, "admin");
-    const picked = new Date("2026-08-12T00:00:00Z");
-    await articles.save({
-      article_id: draft.id,
-      article: { title: "Jama", published_at: picked, content: paragraph("Pozdravljeni") },
-      author_ids: [],
-    });
+    const { id } = await articles.create({ title: "Jama" }, "admin");
+    await articles.save(await edit(articles, id, { published_at: new Date() }));
 
-    const again = await articles.save({
-      article_id: draft.id,
-      article: { title: "Jama 2" },
-      author_ids: [],
-    });
+    const cleared = await articles.save(await edit(articles, id, { published_at: null }));
 
-    expect(again?.published_at).toEqual(picked);
-    expect(again?.content_json).toEqual(paragraph("Pozdravljeni"));
+    expect(cleared.published_at).toBeNull();
   });
 
   test("trims the title, and a draft may go without one until it is published", async () => {
     const { db, articles } = await setup();
     const { id } = await articles.create({ title: "Jama" }, "admin");
-    const edit = (title: string) => ({ article_id: id, article: { title }, author_ids: [] });
+    const titled = (title: string) => edit(articles, id, { title });
 
-    expect((await articles.save(edit(" Velika jama ")))?.title).toBe("Velika jama");
-    expect((await articles.save(edit("  ")))?.title).toBe("");
+    expect((await articles.save(await titled(" Velika jama "))).title).toBe("Velika jama");
+    expect((await articles.save(await titled("  "))).title).toBe("");
 
-    await expect(articles.publish(edit("  "))).rejects.toThrow(/title/i);
+    await expect(articles.publish(await titled("  "))).rejects.toThrow(/title/i);
     const row = await db.query.Article.findFirst({ where: eq(Article.id, id) });
     expect(row?.status).toBe("draft");
   });
 
   test("rejects an unknown article", async () => {
     const { articles } = await setup();
-    await expect(
-      articles.save({
-        article_id: "00000000-0000-4000-8000-000000000000",
-        article: { title: "x" },
-        author_ids: [],
-      }),
-    ).rejects.toThrow(/not found/i);
+    const article_id = "00000000-0000-4000-8000-000000000000";
+    await expect(articles.load(article_id)).rejects.toThrow(/not found/i);
+    await expect(articles.save({ article_id, draft: EMPTY_DRAFT })).rejects.toThrow(/not found/i);
   });
 });
 
@@ -118,12 +139,8 @@ describe("media reconciliation", () => {
     const a = await insert_media(db);
     const b = await insert_media(db);
     const draft = await articles.create({ title: "Jama" }, "admin");
-    const save = (blocks: object[]) =>
-      articles.save({
-        article_id: draft.id,
-        article: { title: "Jama", content: { blocks: blocks as never } },
-        author_ids: [],
-      });
+    const save = async (blocks: object[]) =>
+      articles.save(await edit(articles, draft.id, { content: { blocks: blocks as never } }));
 
     await save([image_block(a.url), image_block(b.url)]);
     expect(await links(db, draft.id)).toEqual([a.id, b.id].sort());
@@ -140,95 +157,40 @@ describe("media reconciliation", () => {
     const a = await insert_media(db);
     const cover = await insert_media(db);
     const draft = await articles.create({ title: "Jama" }, "admin");
-    const save = (thumbnail_url?: string) =>
-      articles.save({
-        article_id: draft.id,
-        article: {
-          title: "Jama",
-          content: { blocks: [image_block(a.url)] },
-          thumbnail_crop: thumbnail_url
-            ? {
-                image_url: thumbnail_url,
-                unit: "%",
-                x: 0,
-                y: 0,
-                width: 100,
-                height: 56,
-              }
-            : undefined,
-        },
-        author_ids: [],
-      });
+    const save = async (thumbnail: Draft["thumbnail"]) =>
+      articles.save(
+        await edit(articles, draft.id, { content: { blocks: [image_block(a.url)] }, thumbnail }),
+      );
 
-    await save(cover.url);
+    await save({ media_id: cover.id, crop: null });
     expect(await links(db, draft.id)).toEqual([a.id, cover.id].sort());
 
-    await save();
-    expect(await links(db, draft.id)).toEqual([a.id]);
-  });
-
-  test("a save without content keeps the links of the stored content", async () => {
-    const { db, articles } = await setup();
-    const a = await insert_media(db);
-    const draft = await articles.create({ title: "Jama" }, "admin");
-    await articles.save({
-      article_id: draft.id,
-      article: { title: "Jama", content: { blocks: [image_block(a.url)] } },
-      author_ids: [],
-    });
-
-    await articles.save({ article_id: draft.id, article: { title: "Jama 2" }, author_ids: [] });
-
+    await save(null);
     expect(await links(db, draft.id)).toEqual([a.id]);
   });
 });
 
 describe("thumbnail", () => {
-  const crop = (image_url: string) => ({
-    image_url,
-    unit: "%" as const,
-    x: 10,
-    y: 20,
-    width: 30,
-    height: 40,
-  });
-
-  test("a crop of uploaded media is stored; a crop of anything else clears the thumbnail", async () => {
+  test("one whose media does not exist fails the save, and the draft keeps what it had", async () => {
     const { db, articles } = await setup();
-    const a = await insert_media(db);
-    const draft = await articles.create({ title: "Jama" }, "admin");
-    const save = (thumbnail_crop?: ReturnType<typeof crop>) =>
-      articles.save({
-        article_id: draft.id,
-        article: { title: "Jama", thumbnail_crop },
-        author_ids: [],
-      });
-
-    const with_thumb = await save(crop(a.url));
-    expect(with_thumb).toMatchObject({
-      thumbnail_media_id: a.id,
-      thumbnail_x: 10,
-      thumbnail_y: 20,
-      thumbnail_width: 30,
-      thumbnail_height: 40,
-    });
-
-    const external = await save(crop("https://elsewhere.test/x.jpg"));
-    expect(external?.thumbnail_media_id).toBeNull();
-
-    const unknown = await save(
-      crop(`https://gradivo.jknm.org/${crypto.randomUUID()}/original.jpg`),
+    const cover = await insert_media(db);
+    const { id } = await articles.create({ title: "Jama" }, "admin");
+    const crop = { x: 10, y: 20, width: 30, height: 40 };
+    const saved = await articles.save(
+      await edit(articles, id, { thumbnail: { media_id: cover.id, crop } }),
     );
-    expect(unknown?.thumbnail_media_id).toBeNull();
 
-    await save(crop(a.url));
-    const none = await save();
-    expect(none?.thumbnail_media_id).toBeNull();
+    const missing = { media_id: crypto.randomUUID(), crop };
+    await expect(
+      articles.save(await edit(articles, id, { title: "Novo", thumbnail: missing })),
+    ).rejects.toThrow();
+
+    expect(await articles.load(id)).toEqual(saved);
   });
 });
 
-const publish = (articles: Articles, article_id: string, title: string) =>
-  articles.publish({ article_id, article: { title }, author_ids: [] });
+const publish = async (articles: Articles, article_id: string, title: string) =>
+  articles.publish(await edit(articles, article_id, { title }));
 
 async function publish_new(articles: Articles, title: string) {
   const draft = await articles.create({ title }, "admin");
@@ -271,19 +233,16 @@ describe("a first publish", () => {
     const { articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
     const picked = new Date("2026-08-12T00:00:00Z");
-    await articles.save({
-      article_id: draft.id,
-      article: { title: "Jama", published_at: picked },
-      author_ids: [],
-    });
+    await articles.save(await edit(articles, draft.id, { published_at: picked }));
 
     expect((await publish(articles, draft.id, "Jama")).article.published_at).toEqual(picked);
   });
 });
 
-describe("only a draft can be saved or published", () => {
+describe("only a draft can be loaded, saved or published", () => {
   async function refuses(articles: Articles, article_id: string) {
-    const input = { article_id, article: { title: "Vsiljena" }, author_ids: [] };
+    const input = { article_id, draft: { ...EMPTY_DRAFT, title: "Vsiljena" } };
+    await expect(articles.load(article_id)).rejects.toThrow(/Cannot load/);
     await expect(articles.save(input)).rejects.toThrow(/Cannot save/);
     await expect(articles.publish(input)).rejects.toThrow(/Cannot publish/);
   }
@@ -448,11 +407,9 @@ describe("superseding drafts", () => {
     const { db, articles } = await setup();
     const [ana] = await add_authors(db, ["Ana"]);
     const draft = await articles.create({ title: "Jama" }, "admin");
-    const { article: source } = await articles.publish({
-      article_id: draft.id,
-      article: { title: "Jama" },
-      author_ids: [ana!],
-    });
+    const { article: source } = await articles.publish(
+      await edit(articles, draft.id, { author_ids: [ana!] }),
+    );
 
     const revision = await revise(articles, source.id);
 
@@ -526,29 +483,28 @@ describe("publishing a revision", () => {
     const [ana, bor] = await add_authors(db, ["Ana", "Bor"]);
     const old_image = await insert_media(db);
     const new_image = await insert_media(db);
-    const crop = { unit: "%" as const, x: 1, y: 2, width: 30, height: 40 };
+    const crop = { x: 1, y: 2, width: 30, height: 40 };
     const draft = await articles.create({ title: "Jama" }, "admin");
     const { article: source } = await articles.publish({
       article_id: draft.id,
-      article: {
+      draft: {
         title: "Jama",
         content: paragraph("Staro"),
-        thumbnail_crop: { ...crop, image_url: old_image.url },
+        published_at: null,
+        thumbnail: { media_id: old_image.id, crop },
+        author_ids: [ana!],
       },
-      author_ids: [ana!],
     });
     const revision = await revise(articles, source.id);
 
-    const { article } = await articles.publish({
-      article_id: revision.id,
-      article: {
-        title: "Jama",
+    const { article } = await articles.publish(
+      await edit(articles, revision.id, {
         content: paragraph("Novo"),
-        thumbnail_crop: { ...crop, x: 5, image_url: new_image.url },
-      },
-      // Ana is on both versions, which a naive swap of the links would trip over.
-      author_ids: [bor!, ana!],
-    });
+        thumbnail: { media_id: new_image.id, crop: { ...crop, x: 5 } },
+        // Ana is on both versions, which a naive swap of the links would trip over.
+        author_ids: [bor!, ana!],
+      }),
+    );
 
     expect(article).toMatchObject({
       id: source.id,
@@ -573,21 +529,6 @@ describe("publishing a revision", () => {
     expect(retired.deleted_at).toBeInstanceOf(Date);
     expect(retired.articles_to_authors.map((rel) => rel.author.first_name)).toEqual(["Ana"]);
     expect(await links(db, revision.id)).toEqual([old_image.id]);
-  });
-
-  test("without content in the input, the draft's saved content is what goes live", async () => {
-    const { articles } = await setup();
-    const source = await publish_new(articles, "Jama");
-    const revision = await revise(articles, source.id);
-    await articles.save({
-      article_id: revision.id,
-      article: { title: "Jama", content: paragraph("Shranjeno") },
-      author_ids: [],
-    });
-
-    const { article } = await publish(articles, revision.id, "Jama");
-
-    expect(article.content_json).toEqual(paragraph("Shranjeno"));
   });
 
   test("a new title mints a new primary slug; reverting it promotes the old one back", async () => {
@@ -666,19 +607,16 @@ describe("publishing a revision", () => {
     const { articles } = await setup();
     const source = await publish_new(articles, "Jama");
     const picked = new Date("2019-05-05T00:00:00Z");
-    const article = { title: "Jama", published_at: picked };
 
     const saved = await revise(articles, source.id);
-    await articles.save({ article_id: saved.id, article, author_ids: [] });
+    await articles.save(await edit(articles, saved.id, { published_at: picked }));
     const after_save = await publish(articles, saved.id, "Jama");
     expect(after_save.article.published_at).toEqual(picked);
 
     const later = new Date("2020-06-06T00:00:00Z");
-    const direct = await articles.publish({
-      article_id: (await revise(articles, source.id)).id,
-      article: { title: "Jama", published_at: later },
-      author_ids: [],
-    });
+    const direct = await articles.publish(
+      await edit(articles, (await revise(articles, source.id)).id, { published_at: later }),
+    );
     expect(direct.article.published_at).toEqual(later);
   });
 
@@ -717,7 +655,7 @@ describe("telling the public cache", () => {
     const draft = await articles.create({ title: "Brezno" }, "admin");
     const revision = await revise(articles, source.id);
     for (const { id } of [draft, revision]) {
-      await articles.save({ article_id: id, article: { title: "Novo" }, author_ids: [] });
+      await articles.save(await edit(articles, id, { title: "Novo" }));
     }
     await articles.discard_draft({ article_id: revision.id });
 
