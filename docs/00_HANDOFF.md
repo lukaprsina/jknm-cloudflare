@@ -32,7 +32,6 @@ Old-repo docs worth reading instead of re-deriving: `CONTEXT.md` (domain glossar
 - `/novica/<slug>` response contract (see "`/novica/<slug>` response contract" in old `architecture.md`).
 - `media_to_articles` reconciliation, content-addressed (sha256) media, `gradivo.jknm.org` as the media origin. Existing `content_json` has those URLs baked in, so copy the bucket to R2 and repoint the custom domain; no content rewrite.
 - **`scripts/sweep-stale-content.ts` is not a migration script.** It clears orphaned media (48h) and `deleted` articles past their grace window. Port it as a Cron Trigger.
-- `scripts/backup-db.ps1`-style backups, if still wanted.
 - Contact form + Resend (optional: `cf email-sending` exists now).
 - Tailwind v4, `nuqs`, `react-hook-form` + zod, `lucide-react`, `motion`, `cmdk` and similar UI deps, as needed.
 - (research) The pnpm override for `zbsearch: 4.0.0` is obsolete: the `workspace:*` publish bug is fixed in 4.0.1. 4.0.1 also changed tokenization, so re-run the #45 size and hit-count numbers on the version we install.
