@@ -63,7 +63,8 @@ const is_usable_dimension = (value: unknown): value is number =>
  * `media` is the article's images by media id: an image block takes its size and
  * ThumbHash from its row, and keeps the stored block size only when it has none.
  * Heading ids are the old site's, because relative links such as
- * `/klub#eticni-kodeks` depend on them.
+ * `/klub#eticni-kodeks` depend on them. The old site counted the title too, so a
+ * section worded like its title was `x-1` there; no published article has one.
  */
 export function prepare_article(
   content: ArticleContentType | null,

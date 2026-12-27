@@ -10,7 +10,7 @@
  *    (no crop, or `trim` would crop twice), one changed since the audit stays as
  *    it is now, one whose row was not migrated becomes null (deleted articles only)
  *  - the H1 that repeats the title leaves the content, and titles become plain text;
- *    content that does not start with its title stops the run
+ *    a blank title, or content that does not start with its title, stops the run
  *  - articles that are not deleted must not reference a file left behind
  *  - no open revision may have a deleted source, and no article two open revisions
  *  - `media_to_articles` is rebuilt for every article, and must link every new media row
@@ -42,7 +42,8 @@ import {
 const database_url = process.env.DATABASE_URL;
 if (!database_url) throw new Error("Missing DATABASE_URL");
 
-// This drops and rebuilds tables: only ever on a restored copy, never on prod.
+// This drops and rebuilds tables, and takes out the H1 the old editor needs: only ever
+// on a restored copy, never on prod.
 // The client says what it would connect to, without connecting.
 const target = new Client({ connectionString: database_url });
 if (!may_rebuild(target, process.env.ALLOW_REMOTE_DB)) {
@@ -103,7 +104,7 @@ for (const entry of manifest) {
   rotated++;
 }
 
-// 2. Plan the thumbnails and check the articles while the old tables are whole.
+// 2. Plan the titles and thumbnails, and check the articles while the old tables are whole.
 const articles = await rows<{
   id: string;
   title: string;
@@ -171,7 +172,7 @@ const problems = [
     ? ["open revisions that must be resolved by hand first:", ...revisions]
     : []),
   ...(untitled.length > 0
-    ? ["articles whose content does not start with their title as an H1:", ...untitled]
+    ? ["articles without a title, or whose content does not start with it as an H1:", ...untitled]
     : []),
   ...(lost.length > 0 ? [`${lost.length} articles would lose their thumbnail:`, ...lost] : []),
   ...(missing.length > 0

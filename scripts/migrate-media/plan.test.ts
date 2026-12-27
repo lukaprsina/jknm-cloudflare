@@ -217,5 +217,6 @@ describe("split_title", () => {
     ]) {
       expect(split_title({ title: "Jama", content })).toBeNull();
     }
+    expect(split_title({ title: " ", content: { blocks: [header("&nbsp;"), body] } })).toBeNull();
   });
 });

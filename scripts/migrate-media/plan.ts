@@ -165,7 +165,7 @@ export function revision_problems(
 /**
  * The old site kept a title twice: in its column and as the H1 that starts the
  * content. The new one keeps only the column, as plain text. Null when the
- * content does not start with its title, which a person has to look at.
+ * title is blank or the content does not start with it, which a person has to look at.
  */
 export function split_title({
   title,
@@ -178,7 +178,7 @@ export function split_title({
   if (first?.type !== "header") return null;
   const { level, text = "" } = first.data as { level?: number; text?: string };
   const plain = strip_html_to_text(title);
-  if (level !== 1 || strip_html_to_text(text) !== plain) return null;
+  if (!plain || level !== 1 || strip_html_to_text(text) !== plain) return null;
   return { title: plain, content: { ...content, blocks } };
 }
 
