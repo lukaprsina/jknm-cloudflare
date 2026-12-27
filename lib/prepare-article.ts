@@ -47,7 +47,7 @@ export type PreparedBlock =
   | { type: "unknown"; kind: string };
 
 export interface PreparedArticle {
-  /** Every heading, H1 included; the ids are the anchors of the rendered header blocks. */
+  /** The sections, without the page title; the ids are the anchors of the rendered header blocks. */
   headings: Heading[];
   blocks: PreparedBlock[];
 }
@@ -96,8 +96,10 @@ export function prepare_article(
         const data = stored.data;
         const title = strip_html_to_text(data.text ?? "");
         const id = heading_id(title, index);
-        if (id) headings.push({ id, title, depth: data.level });
-        return { type: "header", id, depth: data.level, children: parse_inline(data.text ?? "") };
+        // The title is the page's only H1, and it is not part of the content.
+        const depth = Math.max(2, data.level);
+        if (id) headings.push({ id, title, depth });
+        return { type: "header", id, depth, children: parse_inline(data.text ?? "") };
       }
       case "paragraph":
         return { type: "paragraph", children: parse_inline(stored.data.text ?? "") };

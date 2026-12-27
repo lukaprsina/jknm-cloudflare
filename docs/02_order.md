@@ -31,7 +31,7 @@ Copy `server/article/*`, `server/author/*` (no Google sync), `lib/cache-policy.t
 - Seams are `create_articles({ db, public_changed })` and `create_authors({ db, public_changed })`. Search (step 7) hangs off `public_changed`, so lifecycle code never learns about it.
 - Not ported: Algolia, `get-article` (step 4), `sync_members` and its diff (step 6), the zod validators (step 3, action layer), slug-request resolution and visibility (step 4).
 - TanStack Query is dropped. `lib/cache-policy.ts` was ported, then replaced by `server/public-cache.ts`: one tag, expired on any public change.
-- `title_to_slug` is pinned to production by `lib/title-to-slug.golden.json` (published titles and their stored slugs, captured 2026-11-02). Known gaps against the old function, on input real titles do not contain: numeric and named HTML entities, and `<script>`-style or malformed tags. Fix when step 4 picks the HTML sanitizer, and let slug, meta title and TOC share one `strip_html_to_text`.
+- `title_to_slug` is pinned to production by `lib/title-to-slug.golden.json` (published titles and their stored slugs, captured 2026-11-02). It takes plain text: `build-db.ts` removes markup from old titles, and headings are stripped before they get an id.
 - Not tested here: the real `updateTag` adapter, which belongs to a deployed check. Lock contention needs two connections, which pglite lacks: `article-race.test.ts` and `sweep-race.test.ts` run against a real Postgres (see `server/db/postgres-test-db.ts`).
 
 ## 3. Auth
@@ -72,7 +72,7 @@ Layout/nav/footer, homepage keyset feed, `/novica/<slug>`, static pages, robots/
 - Open robots: `CRAWLING_OPEN = true` and the `Sitemap:` line (`page_url("/sitemap.xml")`) in `app/robots.ts`. It must not disallow `/si/`, or crawlers never see the redirects and 410s. Check `/robots.txt` after the deploy (the stored response can outlive the edit for up to an hour). The contract suite pins `Disallow: /` on the seeded preview only.
 - Ship `/arhiv` (step 7) and `/stik-z-nami` (step 8) first: `/si/etc/iskanje` and `/si/etc/kontakt` redirect to them and land on a 404 until then.
 - Cloudflare rate limiting / WAF rule on `/novica/*` and the other public dynamic routes (junk slugs are never stored, so each one reaches Postgres).
-- Spot-check the five production club pages' heading ids against the old site (`/klub#eticni-kodeks`); `title_to_slug` reproducing them is unverified. Confirm the five prod content rows have a primary slug.
+- Spot-check the five production club pages' heading ids against the old site (`/klub#eticni-kodeks`); `title_to_slug` reproducing them is unverified. The title has a fixed anchor now (`#_naslov`). Confirm the five prod content rows have a primary slug.
 - `articles.excerpt` stays in prod until Vercel is gone, then `drizzle-kit push` after `scripts/backup-db.sh` (branch `db/drop-excerpt`).
 - Ticket #4's sitemap line says "primary slug (or first slug when none is primary)"; the module requires a primary slug.
 - Remove the Vercel project and its DNS once the traffic has moved; `jknm.org` mail records (`send`, `resend`) and `gradivo`, `markdowner` stay.
@@ -89,6 +89,7 @@ Backfill `better-result` into `server/article/articles.ts` here, when the first 
 
 What the lifecycle expects from the admin pages:
 
+- The title is a separate, plain-text field, not a heading in the document. Offer only H2 and H3 in the editor. Publishing without a title is refused, so check it in the form too.
 - Publishing a revision returns its source, not the draft: leave `/uredi/<draft id>` for the returned id, and redirect a retired draft's URL to its source.
 - Do not offer archive on a revision of an archived article, nor archive or delete on a club page or its revision; the server refuses them.
 - The archive list leaves out an article that has an open revision.

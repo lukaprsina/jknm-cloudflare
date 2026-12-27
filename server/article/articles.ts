@@ -16,6 +16,7 @@ import { reconcile_media_to_articles } from "./reconcile-media";
 import { resolve_publish_slug } from "./slug";
 
 export interface ArticleInput {
+  /** Plain text, and the only place the title is kept: the content holds just the body. */
   title: string;
   content?: ArticleContentType | null;
   thumbnail_crop?: ThumbnailCrop;
@@ -116,7 +117,7 @@ async function edited_version(
   return {
     columns: {
       ...version_columns(draft),
-      title: article.title,
+      title: article.title.trim(),
       content_json: article.content ?? draft.content_json,
       published_at: article.published_at ?? draft.published_at,
       ...(await resolve_thumbnail(tx, article.thumbnail_crop)),
@@ -164,11 +165,8 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
         await db
           .insert(Article)
           .values({
-            title: input.title,
+            title: input.title.trim(),
             status: "draft",
-            content_json: {
-              blocks: [{ type: "header", data: { text: input.title, level: 1 } }],
-            },
             created_by: actor_id,
           })
           .returning(),
@@ -201,6 +199,7 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
         if (source) assert_can("revise", source);
 
         const next = await edited_version(tx, draft, input);
+        if (!next.columns.title) throw new Error("Cannot publish an article without a title");
         next.columns.published_at ??= new Date();
 
         const target = source ?? draft;

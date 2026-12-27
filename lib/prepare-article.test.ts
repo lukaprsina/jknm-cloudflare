@@ -6,11 +6,17 @@ const prepare = (...blocks: { type: string; data: object }[]) => prepare_article
 
 describe("prepare_article headings", () => {
   test("lists every heading with a stable id", () => {
-    const only_title = prepare(header("Naslov", 1), { type: "paragraph", data: { text: "x" } });
-    expect(only_title.headings).toEqual([{ id: "naslov", title: "Naslov", depth: 1 }]);
+    const { headings } = prepare(header("Uvod", 2), header("Čudoviti <b>del</b>", 3));
+    expect(headings).toEqual([
+      { id: "uvod", title: "Uvod", depth: 2 },
+      { id: "cudoviti-del", title: "Čudoviti del", depth: 3 },
+    ]);
+  });
 
-    const sectioned = prepare(header("Naslov", 1), header("Čudoviti <b>del</b>", 2));
-    expect(sectioned.headings.map((h) => h.id)).toEqual(["naslov", "cudoviti-del"]);
+  test("a level 1 heading becomes a section, since the title is the page's only H1", () => {
+    const { headings, blocks } = prepare(header("Jama", 1));
+    expect(headings).toMatchObject([{ id: "jama", depth: 2 }]);
+    expect(blocks).toMatchObject([{ type: "header", id: "jama", depth: 2 }]);
   });
 
   test("first occurrence keeps the plain id, later duplicates get -1, -2", () => {
@@ -24,7 +30,7 @@ describe("prepare_article headings", () => {
   });
 
   test("a title with no slug characters falls back to its block index; an empty one is skipped", () => {
-    const { headings } = prepare(header("x", 1), header("???", 2), header("  ", 2));
+    const { headings } = prepare(header("x", 2), header("???", 2), header("  ", 2));
     expect(headings.map((h) => h.id)).toEqual(["x", "section-1"]);
   });
 

@@ -14,18 +14,15 @@ async function setup() {
 }
 
 describe("create", () => {
-  test("starts a draft headed by its title, attributed to the actor", async () => {
+  test("starts an empty draft with a title, attributed to the actor", async () => {
     const { articles } = await setup();
 
-    const draft = await articles.create({ title: "Nova jama" }, "admin");
+    const draft = await articles.create({ title: " Nova jama " }, "admin");
 
     expect(draft.status).toBe("draft");
     expect(draft.title).toBe("Nova jama");
     expect(draft.created_by).toBe("admin");
-    expect(draft.content_json?.blocks[0]).toMatchObject({
-      type: "header",
-      data: { text: "Nova jama", level: 1 },
-    });
+    expect(draft.content_json).toBeNull();
   });
 });
 
@@ -67,7 +64,7 @@ describe("save", () => {
     const picked = new Date("2026-08-12T00:00:00Z");
     await articles.save({
       article_id: draft.id,
-      article: { title: "Jama", published_at: picked },
+      article: { title: "Jama", published_at: picked, content: paragraph("Pozdravljeni") },
       author_ids: [],
     });
 
@@ -78,7 +75,20 @@ describe("save", () => {
     });
 
     expect(again?.published_at).toEqual(picked);
-    expect(again?.content_json?.blocks[0]).toMatchObject({ type: "header" });
+    expect(again?.content_json).toEqual(paragraph("Pozdravljeni"));
+  });
+
+  test("trims the title, and a draft may go without one until it is published", async () => {
+    const { db, articles } = await setup();
+    const { id } = await articles.create({ title: "Jama" }, "admin");
+    const edit = (title: string) => ({ article_id: id, article: { title }, author_ids: [] });
+
+    expect((await articles.save(edit(" Velika jama ")))?.title).toBe("Velika jama");
+    expect((await articles.save(edit("  ")))?.title).toBe("");
+
+    await expect(articles.publish(edit("  "))).rejects.toThrow(/title/i);
+    const row = await db.query.Article.findFirst({ where: eq(Article.id, id) });
+    expect(row?.status).toBe("draft");
   });
 
   test("rejects an unknown article", async () => {

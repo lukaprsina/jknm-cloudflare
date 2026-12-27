@@ -11,8 +11,8 @@ describe("title_to_slug", () => {
     expect(title_to_slug("Čudovit šopek žlahtnosti")).toBe("cudovit-sopek-zlahtnosti");
   });
 
-  test("strips inline HTML from editor headings and decodes entities", () => {
-    expect(title_to_slug("<b>Jama</b>&nbsp;pri&nbsp;mostu &amp; &lt;3")).toBe("jama-pri-mostu-3");
+  test("drops symbols and treats a non-breaking space as a space", () => {
+    expect(title_to_slug("Jama\u00a0pri mostu & <3")).toBe("jama-pri-mostu-3");
   });
 
   test("collapses runs of separators and trims them", () => {

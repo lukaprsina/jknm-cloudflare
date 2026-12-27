@@ -6,6 +6,7 @@ import {
   plan_thumbnail,
   revision_problems,
   select_media,
+  split_title,
   unlinked_media,
 } from "./plan";
 
@@ -190,5 +191,31 @@ describe("revision_problems", () => {
       "  orphan: its source gone is deleted",
       "  live: more than one open revision (one, two)",
     ]);
+  });
+});
+
+describe("split_title", () => {
+  const header = (text: string, level = 1) => ({ type: "header", data: { text, level } });
+  const body = { type: "paragraph", data: { text: "telo" } };
+
+  it("takes the title out of the content and makes it plain text", () => {
+    expect(
+      split_title({
+        title: "Jama <i>pri</i> mostu",
+        content: { time: 1, blocks: [header("Jama pri&nbsp;<b>mostu</b>"), body] },
+      }),
+    ).toEqual({ title: "Jama pri mostu", content: { time: 1, blocks: [body] } });
+  });
+
+  it("refuses content that does not start with its title, which a person must look at", () => {
+    for (const content of [
+      null,
+      { blocks: [] },
+      { blocks: [body, header("Jama")] },
+      { blocks: [header("Jama", 2)] },
+      { blocks: [header("Druga jama")] },
+    ]) {
+      expect(split_title({ title: "Jama", content })).toBeNull();
+    }
   });
 });

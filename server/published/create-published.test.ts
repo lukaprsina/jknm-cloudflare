@@ -75,11 +75,13 @@ describe("by_slug", () => {
     expect(result.page.modified_at).toMatch(/^\d{4}-\d\d-\d\dT/);
   });
 
-  test("the page title is plain text even when the stored title has markup", async () => {
+  test("a title is plain text, so what looks like markup is shown as typed", async () => {
     const ctx = await setup();
-    await publish(ctx, "Jama <b>pri</b>&nbsp;mostu");
-    const result = await ctx.published.by_slug("jama-pri-mostu");
-    expect(result).toMatchObject({ outcome: "found", page: { title: "Jama pri mostu" } });
+    await publish(ctx, "Jama <b in &amp;");
+    const result = await ctx.published.by_slug("jama-b-in-amp");
+    expect(result).toMatchObject({ outcome: "found", page: { title: "Jama <b in &amp;" } });
+    const { cards } = await ctx.published.feed({ limit: 1 });
+    expect(cards[0]?.title).toBe("Jama <b in &amp;");
   });
 
   test("a renamed-away slug redirects to the primary one", async () => {

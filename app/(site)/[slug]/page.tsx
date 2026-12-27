@@ -36,7 +36,7 @@ export default async function ClubPage(props: Props) {
   const { page } = await load(props);
   const { headings, blocks } = prepare_article(page.content, page.media);
   return (
-    <ArticleLayout headings={headings}>
+    <ArticleLayout title={page.title} headings={headings}>
       <ArticleBody blocks={blocks} />
     </ArticleLayout>
   );
