@@ -3,7 +3,6 @@ import { alias } from "drizzle-orm/pg-core";
 import { excerpt_of } from "../../lib/excerpt";
 import { media_url, type Crop, type PageMedia } from "../../lib/media-url";
 import { PG_INT_MAX } from "../../lib/legacy-si-paths";
-import { strip_html_to_text } from "../../lib/inline-html";
 import { to_public_author, type PublicAuthorView } from "../author/public-shape";
 import { ARTICLE_RELATIONS, find_article_with_relations } from "../article/article-rows";
 import type { Db } from "../db";
@@ -27,7 +26,7 @@ export interface Thumbnail {
 
 /** An article as the public sees it: plain serializable data, no private author fields. */
 export interface PublishedPage {
-  /** Plain text: some stored titles still carry editor markup. */
+  /** Plain text. The content does not repeat it. */
   title: string;
   excerpt: string;
   content: ArticleContentType | null;
@@ -159,7 +158,7 @@ export function create_published({ db }: { db: Db }) {
     const article = await find_article_with_relations(db, eq(Article.id, article_id));
     if (!article) return null;
     return {
-      title: strip_html_to_text(article.title),
+      title: article.title,
       excerpt: excerpt_of(article.content_json),
       content: article.content_json,
       published_at: article.published_at?.toISOString() ?? null,
@@ -223,7 +222,7 @@ export function create_published({ db }: { db: Db }) {
         cards: page.map((row) => ({
           id: row.id,
           slug: row.article_slugs[0]!.slug,
-          title: strip_html_to_text(row.title),
+          title: row.title,
           excerpt: excerpt_of(row.content_json),
           published_at: row.published_at!.toISOString(),
           authors: row.articles_to_authors.map(({ author }) => to_public_author(author)),

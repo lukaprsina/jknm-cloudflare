@@ -47,7 +47,7 @@ export type PreparedBlock =
   | { type: "unknown"; kind: string };
 
 export interface PreparedArticle {
-  /** Every heading, H1 included; the ids are the anchors of the rendered header blocks. */
+  /** The sections, without the page title; the ids are the anchors of the rendered header blocks. */
   headings: Heading[];
   blocks: PreparedBlock[];
 }
@@ -63,7 +63,8 @@ const is_usable_dimension = (value: unknown): value is number =>
  * `media` is the article's images by media id: an image block takes its size and
  * ThumbHash from its row, and keeps the stored block size only when it has none.
  * Heading ids are the old site's, because relative links such as
- * `/klub#eticni-kodeks` depend on them.
+ * `/klub#eticni-kodeks` depend on them. The old site counted the title too, so a
+ * section worded like its title was `x-1` there; no published article has one.
  */
 export function prepare_article(
   content: ArticleContentType | null,
@@ -96,8 +97,10 @@ export function prepare_article(
         const data = stored.data;
         const title = strip_html_to_text(data.text ?? "");
         const id = heading_id(title, index);
-        if (id) headings.push({ id, title, depth: data.level });
-        return { type: "header", id, depth: data.level, children: parse_inline(data.text ?? "") };
+        // The title is the page's only H1, and it is not part of the content.
+        const depth = Math.max(2, data.level);
+        if (id) headings.push({ id, title, depth });
+        return { type: "header", id, depth, children: parse_inline(data.text ?? "") };
       }
       case "paragraph":
         return { type: "paragraph", children: parse_inline(stored.data.text ?? "") };

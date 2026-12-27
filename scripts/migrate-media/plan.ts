@@ -1,4 +1,6 @@
+import { strip_html_to_text } from "../../lib/inline-html";
 import { MEDIA_ID_PATTERN, MEDIA_ORIGIN_PATTERN, type Crop } from "../../lib/media-url";
+import type { ArticleContentType } from "../../server/db/schema";
 
 /** Why a media row is not migrated. */
 export type DropReason = "replaced thumbnail" | "unused";
@@ -158,6 +160,26 @@ export function revision_problems(
       : []),
     ...(open.length > 1 ? [`  ${source}: more than one open revision (${open.join(", ")})`] : []),
   ]);
+}
+
+/**
+ * The old site kept a title twice: in its column and as the H1 that starts the
+ * content. The new one keeps only the column, as plain text. Null when the
+ * title is blank or the content does not start with it, which a person has to look at.
+ */
+export function split_title({
+  title,
+  content,
+}: {
+  title: string;
+  content: ArticleContentType | null;
+}) {
+  const [first, ...blocks] = content?.blocks ?? [];
+  if (first?.type !== "header") return null;
+  const { level, text = "" } = first.data as { level?: number; text?: string };
+  const plain = strip_html_to_text(title);
+  if (!plain || level !== 1 || strip_html_to_text(text) !== plain) return null;
+  return { title: plain, content: { ...content, blocks } };
 }
 
 /** How `ALLOW_REMOTE_DB` names a database. */

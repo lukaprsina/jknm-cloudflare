@@ -49,13 +49,12 @@ function Block({
 }) {
   switch (block.type) {
     case "header": {
-      const Tag = block.depth === 1 ? "h1" : block.depth === 2 ? "h2" : "h3";
+      const Tag = block.depth === 2 ? "h2" : "h3";
       return (
         <Tag
           id={block.id}
           className={cn(
             "scroll-mt-(--article-scroll-margin) font-semibold text-brand",
-            block.depth === 1 && "text-3xl",
             block.depth === 2 && "mt-10 mb-2 text-2xl",
             block.depth === 3 && "mt-8 mb-2 text-xl",
           )}
@@ -162,7 +161,7 @@ function Block({
   }
 }
 
-/** The article's blocks as markup. The body itself is a server component; only the image buttons and the lightbox are client code. */
+/** The article's blocks as markup, without its title (see `ArticleLayout`). The body itself is a server component; only the image buttons and the lightbox are client code. */
 export function ArticleBody({ blocks }: { blocks: PreparedBlock[] }) {
   // The first image is usually above the fold; lazy-loading it would delay the largest paint.
   const first_image = blocks.findIndex((block) => block.type === "image");

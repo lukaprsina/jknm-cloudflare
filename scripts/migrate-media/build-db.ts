@@ -9,6 +9,8 @@
  *    image plus a crop, the 34 in `decisions.json` keep their pre-cropped file
  *    (no crop, or `trim` would crop twice), one changed since the audit stays as
  *    it is now, one whose row was not migrated becomes null (deleted articles only)
+ *  - the H1 that repeats the title leaves the content, and titles become plain text;
+ *    a blank title, or content that does not start with its title, stops the run
  *  - articles that are not deleted must not reference a file left behind
  *  - no open revision may have a deleted source, and no article two open revisions
  *  - `media_to_articles` is rebuilt for every article, and must link every new media row
@@ -33,13 +35,15 @@ import {
   missing_media,
   plan_thumbnail,
   revision_problems,
+  split_title,
   unlinked_media,
 } from "./plan";
 
 const database_url = process.env.DATABASE_URL;
 if (!database_url) throw new Error("Missing DATABASE_URL");
 
-// This drops and rebuilds tables: only ever on a restored copy, never on prod.
+// This drops and rebuilds tables, and takes out the H1 the old editor needs: only ever
+// on a restored copy, never on prod.
 // The client says what it would connect to, without connecting.
 const target = new Client({ connectionString: database_url });
 if (!may_rebuild(target, process.env.ALLOW_REMOTE_DB)) {
@@ -100,9 +104,10 @@ for (const entry of manifest) {
   rotated++;
 }
 
-// 2. Plan the thumbnails and check the articles while the old tables are whole.
+// 2. Plan the titles and thumbnails, and check the articles while the old tables are whole.
 const articles = await rows<{
   id: string;
+  title: string;
   status: string;
   supersedes_id: string | null;
   deleted_at: Date | null;
@@ -113,7 +118,7 @@ const articles = await rows<{
   thumbnail_width: number | null;
   thumbnail_height: number | null;
   uploaded_custom_thumbnail: boolean | null;
-}>(sql`select id, status, supersedes_id, deleted_at, content_json as content, thumbnail_media_id,
+}>(sql`select id, title, status, supersedes_id, deleted_at, content_json as content, thumbnail_media_id,
          thumbnail_x, thumbnail_y, thumbnail_width, thumbnail_height, uploaded_custom_thumbnail
     from articles`);
 
@@ -123,7 +128,11 @@ const tally: Record<string, number> = {};
 const dropped_by_status: Record<string, number> = {};
 const changed_since_audit: string[] = [];
 const lost: string[] = [];
-const planned = articles.map((article) => {
+const untitled: string[] = [];
+const planned = articles.map((old) => {
+  const split = split_title(old);
+  if (!split) untitled.push(`  ${old.id} (${old.status}): ${old.title}`);
+  const article = { ...old, ...split };
   const { thumbnail_x: x, thumbnail_y: y, thumbnail_width, thumbnail_height } = article;
   if (article.thumbnail_media_id === null) {
     // Removed since the audit: nothing to apply, but worth a look.
@@ -161,6 +170,9 @@ const revisions = revision_problems(articles);
 const problems = [
   ...(revisions.length > 0
     ? ["open revisions that must be resolved by hand first:", ...revisions]
+    : []),
+  ...(untitled.length > 0
+    ? ["articles without a title, or whose content does not start with it as an H1:", ...untitled]
     : []),
   ...(lost.length > 0 ? [`${lost.length} articles would lose their thumbnail:`, ...lost] : []),
   ...(missing.length > 0
@@ -201,12 +213,13 @@ await db.execute(sql`insert into media
       old_media.map(({ id, created_at }) => ({ id, created_at })),
     )}::jsonb) as o(id uuid, created_at timestamptz)) o using (id)`);
 
-// 5. Thumbnails.
-for (const { id, thumbnail_media_id, crop } of planned) {
-  if (thumbnail_media_id === null) continue;
+// 5. Titles, content and thumbnails.
+for (const { id, title, content, thumbnail_media_id, crop } of planned) {
   await db
     .update(schema.Article)
     .set({
+      title,
+      content_json: content,
       thumbnail_media_id,
       thumbnail_x: crop?.x ?? null,
       thumbnail_y: crop?.y ?? null,

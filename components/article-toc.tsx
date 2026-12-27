@@ -39,7 +39,7 @@ function Entries({
 
 /**
  * The table of contents: a sticky column on desktop, a sticky bar with a
- * popover below it. Place it as the first child of the article grid.
+ * popover below it. `headings` starts with the page title. Place it as the first child of the article grid.
  */
 export function ArticleToc({ headings }: { headings: Heading[] }) {
   const ids = useMemo(() => headings.map((heading) => heading.id), [headings]);

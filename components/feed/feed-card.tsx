@@ -1,14 +1,9 @@
 import Link from "next/link";
 import { article_path } from "@/lib/domains";
+import { format_date } from "@/lib/format-date";
 import { MediaImage } from "@/components/media-image";
 import { cn } from "@/lib/utils";
 import type { FeedCard as Card } from "@/server/published/create-published";
-
-// Pinned zone, so server and client render the same date.
-const date_format = new Intl.DateTimeFormat("sl-SI", {
-  dateStyle: "long",
-  timeZone: "Europe/Ljubljana",
-});
 
 /** One news item. Plain markup (no hooks), so it renders in server and client trees alike. */
 export function FeedCard({ card, featured = false }: { card: Card; featured?: boolean }) {
@@ -32,7 +27,7 @@ export function FeedCard({ card, featured = false }: { card: Card; featured?: bo
       )}
       <div className="flex flex-1 flex-col gap-2 p-4 md:p-5">
         <time dateTime={card.published_at} className="text-sm text-muted-foreground">
-          {date_format.format(new Date(card.published_at))}
+          {format_date(card.published_at)}
         </time>
         <h2 className={cn("font-bold", featured ? "text-2xl md:text-3xl" : "text-lg")}>
           <Link

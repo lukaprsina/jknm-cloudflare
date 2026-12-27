@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { permanentRedirect } from "next/navigation";
 import { ArticleBody } from "@/components/article-body";
+import { ArticleByline } from "@/components/article-byline";
 import { ArticleLayout } from "@/components/article-layout";
 import { article_path, page_url } from "@/lib/domains";
 import { image_src } from "@/lib/media-url";
@@ -44,17 +45,16 @@ export default async function Novica(props: Props) {
   );
 
   return (
-    <ArticleLayout headings={headings}>
+    <ArticleLayout
+      title={page.title}
+      headings={headings}
+      byline={<ArticleByline published_at={page.published_at} authors={page.authors} />}
+    >
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: json_ld(structured_data) }}
       />
       <ArticleBody blocks={blocks} />
-      {page.authors.length > 0 && (
-        <p className="mt-8 text-sm text-muted-foreground">
-          {page.authors.map((author) => author.display_name).join(", ")}
-        </p>
-      )}
     </ArticleLayout>
   );
 }
