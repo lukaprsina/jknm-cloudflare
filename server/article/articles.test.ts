@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import { eq, getTableColumns } from "drizzle-orm";
+import { asc, eq, getTableColumns } from "drizzle-orm";
 import { create_test_db, insert_club_page, insert_media } from "../db/test-helpers";
-import { Article, Author, MediaToArticles, users } from "../db/schema";
+import { Article, ArticlesToAuthors, Author, MediaToArticles, users } from "../db/schema";
 import { VERSION_COLUMNS } from "./article-rows";
 import type { Draft } from "./draft";
 import { create_articles } from "./articles";
@@ -17,14 +17,12 @@ async function setup() {
 
 describe("create", () => {
   test("starts an empty draft with a title, attributed to the actor", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
 
-    const draft = await articles.create({ title: " Nova jama " }, "admin");
+    const { article_id } = await articles.create({ title: " Nova jama " }, "admin");
 
-    expect(draft.status).toBe("draft");
-    expect(draft.title).toBe("Nova jama");
-    expect(draft.created_by).toBe("admin");
-    expect(draft.content_json).toBeNull();
+    expect(await row_of(db, article_id)).toMatchObject({ status: "draft", created_by: "admin" });
+    expect(await articles.load({ article_id })).toEqual({ ...EMPTY_DRAFT, title: "Nova jama" });
   });
 });
 
@@ -50,7 +48,7 @@ describe("load", () => {
     const [ana, bor] = await add_authors(db, ["Ana", "Bor"]);
     const cover = await insert_media(db);
     const image = await insert_media(db);
-    const { id: article_id } = await articles.create({ title: "Jama" }, "admin");
+    const { article_id } = await articles.create({ title: "Jama" }, "admin");
     await articles.save({
       article_id,
       draft: {
@@ -63,8 +61,8 @@ describe("load", () => {
     });
     const { updated_at: _before, ...before } = await row_of(db, article_id);
 
-    const loaded = await articles.load(article_id);
-    expect(await articles.save({ article_id, draft: loaded })).toEqual(loaded);
+    const loaded = await articles.load({ article_id });
+    await articles.save({ article_id, draft: loaded });
 
     const { updated_at: _after, ...after } = await row_of(db, article_id);
     expect(after).toEqual(before);
@@ -82,11 +80,15 @@ describe("save", () => {
     const draft = await articles.create({ title: "Jama" }, "admin");
     const content = { blocks: [{ type: "paragraph", data: { text: "Pozdravljeni" } }] };
 
-    const saved = await articles.save(
-      await edit(articles, draft.id, { title: "Velika jama", content, author_ids: [bor!, ana!] }),
+    await articles.save(
+      await edit(articles, draft.article_id, {
+        title: "Velika jama",
+        content,
+        author_ids: [bor!, ana!],
+      }),
     );
 
-    expect(saved).toEqual({
+    expect(await articles.load(draft)).toEqual({
       title: "Velika jama",
       content,
       published_at: null,
@@ -97,31 +99,32 @@ describe("save", () => {
 
   test("a picked date can be cleared again", async () => {
     const { articles } = await setup();
-    const { id } = await articles.create({ title: "Jama" }, "admin");
-    await articles.save(await edit(articles, id, { published_at: new Date() }));
+    const { article_id } = await articles.create({ title: "Jama" }, "admin");
+    await articles.save(await edit(articles, article_id, { published_at: new Date() }));
 
-    const cleared = await articles.save(await edit(articles, id, { published_at: null }));
+    await articles.save(await edit(articles, article_id, { published_at: null }));
 
-    expect(cleared.published_at).toBeNull();
+    expect((await articles.load({ article_id })).published_at).toBeNull();
   });
 
   test("trims the title, and a draft may go without one until it is published", async () => {
     const { db, articles } = await setup();
-    const { id } = await articles.create({ title: "Jama" }, "admin");
-    const titled = (title: string) => edit(articles, id, { title });
+    const { article_id } = await articles.create({ title: "Jama" }, "admin");
+    const titled = (title: string) => edit(articles, article_id, { title });
 
-    expect((await articles.save(await titled(" Velika jama "))).title).toBe("Velika jama");
-    expect((await articles.save(await titled("  "))).title).toBe("");
+    await articles.save(await titled(" Velika jama "));
+    expect((await articles.load({ article_id })).title).toBe("Velika jama");
+    await articles.save(await titled("  "));
+    expect((await articles.load({ article_id })).title).toBe("");
 
     await expect(articles.publish(await titled("  "))).rejects.toThrow(/title/i);
-    const row = await db.query.Article.findFirst({ where: eq(Article.id, id) });
-    expect(row?.status).toBe("draft");
+    expect(await status_of(db, article_id)).toBe("draft");
   });
 
   test("rejects an unknown article", async () => {
     const { articles } = await setup();
     const article_id = "00000000-0000-4000-8000-000000000000";
-    await expect(articles.load(article_id)).rejects.toThrow(/not found/i);
+    await expect(articles.load({ article_id })).rejects.toThrow(/not found/i);
     await expect(articles.save({ article_id, draft: EMPTY_DRAFT })).rejects.toThrow(/not found/i);
   });
 });
@@ -142,16 +145,18 @@ describe("media reconciliation", () => {
     const b = await insert_media(db);
     const draft = await articles.create({ title: "Jama" }, "admin");
     const save = async (blocks: object[]) =>
-      articles.save(await edit(articles, draft.id, { content: { blocks: blocks as never } }));
+      articles.save(
+        await edit(articles, draft.article_id, { content: { blocks: blocks as never } }),
+      );
 
     await save([image_block(a.url), image_block(b.url)]);
-    expect(await links(db, draft.id)).toEqual([a.id, b.id].sort());
+    expect(await links(db, draft.article_id)).toEqual([a.id, b.id].sort());
 
     await save([image_block(b.url), image_block("https://elsewhere.test/x.jpg")]);
-    expect(await links(db, draft.id)).toEqual([b.id]);
+    expect(await links(db, draft.article_id)).toEqual([b.id]);
 
     await save([]);
-    expect(await links(db, draft.id)).toEqual([]);
+    expect(await links(db, draft.article_id)).toEqual([]);
   });
 
   test("the thumbnail's media is linked too, and unlinked when the thumbnail goes", async () => {
@@ -161,14 +166,17 @@ describe("media reconciliation", () => {
     const draft = await articles.create({ title: "Jama" }, "admin");
     const save = async (thumbnail: Draft["thumbnail"]) =>
       articles.save(
-        await edit(articles, draft.id, { content: { blocks: [image_block(a.url)] }, thumbnail }),
+        await edit(articles, draft.article_id, {
+          content: { blocks: [image_block(a.url)] },
+          thumbnail,
+        }),
       );
 
     await save({ media_id: cover.id, crop: null });
-    expect(await links(db, draft.id)).toEqual([a.id, cover.id].sort());
+    expect(await links(db, draft.article_id)).toEqual([a.id, cover.id].sort());
 
     await save(null);
-    expect(await links(db, draft.id)).toEqual([a.id]);
+    expect(await links(db, draft.article_id)).toEqual([a.id]);
   });
 });
 
@@ -176,18 +184,17 @@ describe("thumbnail", () => {
   test("one whose media does not exist fails the save, and the draft keeps what it had", async () => {
     const { db, articles } = await setup();
     const cover = await insert_media(db);
-    const { id } = await articles.create({ title: "Jama" }, "admin");
+    const { article_id } = await articles.create({ title: "Jama" }, "admin");
     const crop = { x: 10, y: 20, width: 30, height: 40 };
-    const saved = await articles.save(
-      await edit(articles, id, { thumbnail: { media_id: cover.id, crop } }),
-    );
+    const saved = await edit(articles, article_id, { thumbnail: { media_id: cover.id, crop } });
+    await articles.save(saved);
 
     const missing = { media_id: crypto.randomUUID(), crop };
     await expect(
-      articles.save(await edit(articles, id, { title: "Novo", thumbnail: missing })),
+      articles.save(await edit(articles, article_id, { title: "Novo", thumbnail: missing })),
     ).rejects.toThrow();
 
-    expect(await articles.load(id)).toEqual(saved);
+    expect(await articles.load({ article_id })).toEqual(saved.draft);
   });
 });
 
@@ -196,16 +203,23 @@ const publish = async (articles: Articles, article_id: string, title: string) =>
 
 async function publish_new(articles: Articles, title: string) {
   const draft = await articles.create({ title }, "admin");
-  return (await publish(articles, draft.id, title)).article;
+  return publish(articles, draft.article_id, title);
 }
 
-const revise = (articles: Articles, article_id: string) =>
-  articles.create_superseding_draft({ article_id }, "admin");
+const revise = (articles: Articles, article_id: string) => articles.revise({ article_id }, "admin");
+
+async function publish_revision(articles: Articles, source_id: string, changes: Partial<Draft>) {
+  const revision = await revise(articles, source_id);
+  return articles.publish(await edit(articles, revision.article_id, changes));
+}
 
 async function row_of(db: Db, article_id: string) {
   const row = await db.query.Article.findFirst({
     where: eq(Article.id, article_id),
-    with: { article_slugs: true, articles_to_authors: { with: { author: true } } },
+    with: {
+      article_slugs: true,
+      articles_to_authors: { with: { author: true }, orderBy: asc(ArticlesToAuthors.order) },
+    },
   });
   return row!;
 }
@@ -220,62 +234,68 @@ function slug_pairs(article: { article_slugs: { slug: string; is_primary: boolea
 
 describe("a first publish", () => {
   test("takes the public slug from the title and dates the article", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
 
-    const { article, slug } = await publish(articles, draft.id, "Čudovita jama");
+    const published = await publish(articles, draft.article_id, "Čudovita jama");
 
-    expect(slug).toBe("cudovita-jama");
-    expect(article).toMatchObject({ id: draft.id, status: "published", title: "Čudovita jama" });
+    expect(published).toEqual({ article_id: draft.article_id, slug: "cudovita-jama" });
+    const article = await row_of(db, draft.article_id);
+    expect(article).toMatchObject({
+      status: "published",
+      title: "Čudovita jama",
+    });
     expect(slug_pairs(article)).toEqual([["cudovita-jama", true]]);
     expect(article.published_at).toBeInstanceOf(Date);
   });
 
   test("uses the date picked while it was a draft", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
     const picked = new Date("2026-08-12T00:00:00Z");
-    await articles.save(await edit(articles, draft.id, { published_at: picked }));
+    await articles.save(await edit(articles, draft.article_id, { published_at: picked }));
 
-    expect((await publish(articles, draft.id, "Jama")).article.published_at).toEqual(picked);
+    await publish(articles, draft.article_id, "Jama");
+
+    expect((await row_of(db, draft.article_id)).published_at).toEqual(picked);
   });
 });
 
 describe("only a draft can be loaded, saved or published", () => {
   async function refuses(articles: Articles, article_id: string) {
     const input = { article_id, draft: { ...EMPTY_DRAFT, title: "Vsiljena" } };
-    await expect(articles.load(article_id)).rejects.toThrow(/Cannot load/);
+    await expect(articles.load({ article_id })).rejects.toThrow(/Cannot load/);
     await expect(articles.save(input)).rejects.toThrow(/Cannot save/);
     await expect(articles.publish(input)).rejects.toThrow(/Cannot publish/);
   }
 
   test("not a published, archived or deleted article", async () => {
     const { db, articles } = await setup();
-    const { id } = await publish_new(articles, "Jama");
-    await refuses(articles, id);
-    await articles.archive({ article_id: id });
-    await refuses(articles, id);
-    await articles.delete({ article_id: id });
-    await refuses(articles, id);
-    expect(await row_of(db, id)).toMatchObject({ status: "deleted", title: "Jama" });
+    const { article_id } = await publish_new(articles, "Jama");
+    await refuses(articles, article_id);
+    await articles.archive({ article_id });
+    await refuses(articles, article_id);
+    await articles.delete({ article_id });
+    await refuses(articles, article_id);
+    expect(await row_of(db, article_id)).toMatchObject({ status: "deleted", title: "Jama" });
   });
 
   test("not a revision that was discarded or already published", async () => {
     const { articles } = await setup();
-    const { id } = await publish_new(articles, "Jama");
-    const discarded = await revise(articles, id);
-    await articles.discard_draft({ article_id: discarded.id });
-    await refuses(articles, discarded.id);
+    const { article_id } = await publish_new(articles, "Jama");
+    const discarded = await revise(articles, article_id);
+    await articles.discard(discarded);
+    await refuses(articles, discarded.article_id);
 
-    const published = await revise(articles, id);
-    await publish(articles, published.id, "Jama");
-    await refuses(articles, published.id);
+    const published = await revise(articles, article_id);
+    await publish(articles, published.article_id, "Jama");
+    await refuses(articles, published.article_id);
   });
 });
 
 describe("slug collisions", () => {
   const slug_for = async (articles: Articles, title: string) =>
-    (await publish_new(articles, title)).article_slugs[0]!.slug;
+    (await publish_new(articles, title)).slug;
 
   test("a second live article with the same title gets a numbered slug", async () => {
     const { articles } = await setup();
@@ -288,7 +308,7 @@ describe("slug collisions", () => {
   test("a deleted article's slug is reusable, since its URL is a dead end", async () => {
     const { articles } = await setup();
     const first = await publish_new(articles, "Jama");
-    await articles.delete({ article_id: first.id });
+    await articles.delete(first);
 
     expect(await slug_for(articles, "Jama")).toBe("jama");
   });
@@ -303,46 +323,49 @@ describe("slug collisions", () => {
   test("an article keeps its slug while it is being unarchived", async () => {
     const { db, articles } = await setup();
     const source = await publish_new(articles, "Jama");
-    await articles.archive({ article_id: source.id });
-    const revision = await revise(articles, source.id);
+    await articles.archive(source);
+    const revision = await revise(articles, source.article_id);
 
     expect(await slug_for(articles, "Jama")).toBe("jama-2");
 
-    await articles.discard_draft({ article_id: revision.id });
-    expect(slug_pairs(await row_of(db, source.id))).toEqual([["jama", true]]);
+    await articles.discard(revision);
+    expect(slug_pairs(await row_of(db, source.article_id))).toEqual([["jama", true]]);
   });
 });
 
 describe("archive and delete", () => {
   test("a published article can be archived once", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const published = await publish_new(articles, "Jama");
 
-    const archived = await articles.archive({ article_id: published.id });
+    await articles.archive(published);
 
-    expect(archived?.status).toBe("archived");
-    expect(archived?.archived_at).toBeInstanceOf(Date);
-    await expect(articles.archive({ article_id: published.id })).rejects.toThrow(/Cannot archive/);
+    const row = await row_of(db, published.article_id);
+    expect(row.status).toBe("archived");
+    expect(row.archived_at).toBeInstanceOf(Date);
+    await expect(articles.archive(published)).rejects.toThrow(/Cannot archive/);
   });
 
   test("a draft can be archived too", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
 
-    expect((await articles.archive({ article_id: draft.id }))?.status).toBe("archived");
+    expect(await articles.archive(draft)).toEqual(draft);
+    expect(await status_of(db, draft.article_id)).toBe("archived");
   });
 
   test("an article can be deleted once, and deleting is terminal", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const published = await publish_new(articles, "Jama");
 
-    const deleted = await articles.delete({ article_id: published.id });
+    await articles.delete(published);
 
-    expect(deleted.status).toBe("deleted");
-    expect(deleted.deleted_at).toBeInstanceOf(Date);
-    await expect(articles.delete({ article_id: published.id })).rejects.toThrow(/Cannot delete/);
-    await expect(articles.archive({ article_id: published.id })).rejects.toThrow(/Cannot archive/);
-    await expect(revise(articles, published.id)).rejects.toThrow(/Cannot revise/);
+    const row = await row_of(db, published.article_id);
+    expect(row.status).toBe("deleted");
+    expect(row.deleted_at).toBeInstanceOf(Date);
+    await expect(articles.delete(published)).rejects.toThrow(/Cannot delete/);
+    await expect(articles.archive(published)).rejects.toThrow(/Cannot archive/);
+    await expect(revise(articles, published.article_id)).rejects.toThrow(/Cannot revise/);
   });
 
   test.each(["archive", "delete"] as const)(
@@ -350,13 +373,16 @@ describe("archive and delete", () => {
     async (command) => {
       const { db, articles } = await setup();
       const source = await publish_new(articles, "Jama");
-      const revision = await revise(articles, source.id);
+      const revision = await revise(articles, source.article_id);
 
-      const result = await articles[command]({ article_id: revision.id });
+      const result = await articles[command](revision);
 
-      expect(result?.id).toBe(source.id);
-      expect(await status_of(db, source.id)).toBe(command === "archive" ? "archived" : "deleted");
-      expect(await status_of(db, revision.id)).toBe("deleted");
+      // There is nothing to go on with after a delete.
+      expect(result).toEqual(command === "archive" ? { article_id: source.article_id } : undefined);
+      expect(await status_of(db, source.article_id)).toBe(
+        command === "archive" ? "archived" : "deleted",
+      );
+      expect(await status_of(db, revision.article_id)).toBe("deleted");
     },
   );
 
@@ -365,28 +391,28 @@ describe("archive and delete", () => {
     async (command) => {
       const { db, articles } = await setup();
       const source = await publish_new(articles, "Jama");
-      const revision = await revise(articles, source.id);
+      const revision = await revise(articles, source.article_id);
 
-      await articles[command]({ article_id: source.id });
+      await articles[command](source);
 
-      expect(await status_of(db, revision.id)).toBe("deleted");
-      await expect(articles.discard_draft({ article_id: revision.id })).rejects.toThrow(
-        /Cannot discard/,
+      expect(await status_of(db, revision.article_id)).toBe("deleted");
+      await expect(articles.discard(revision)).rejects.toThrow(/Cannot discard/);
+      expect(await status_of(db, source.article_id)).toBe(
+        command === "archive" ? "archived" : "deleted",
       );
-      expect(await status_of(db, source.id)).toBe(command === "archive" ? "archived" : "deleted");
     },
   );
 
   test("a closed revision no longer stands for its source", async () => {
     const { db, articles } = await setup();
     const source = await publish_new(articles, "Jama");
-    const revision = await revise(articles, source.id);
-    await articles.discard_draft({ article_id: revision.id });
+    const revision = await revise(articles, source.article_id);
+    await articles.discard(revision);
 
-    await expect(articles.delete({ article_id: revision.id })).rejects.toThrow(/Cannot delete/);
-    await expect(articles.archive({ article_id: revision.id })).rejects.toThrow(/Cannot archive/);
+    await expect(articles.delete(revision)).rejects.toThrow(/Cannot delete/);
+    await expect(articles.archive(revision)).rejects.toThrow(/Cannot archive/);
 
-    expect(await status_of(db, source.id)).toBe("published");
+    expect(await status_of(db, source.article_id)).toBe("published");
   });
 
   test("a club page can be neither archived nor deleted, also not through its revision", async () => {
@@ -394,13 +420,13 @@ describe("archive and delete", () => {
     const page = await insert_club_page(db, "klub", "Klub");
     const revision = await revise(articles, page.id);
 
-    for (const article_id of [page.id, revision.id]) {
+    for (const article_id of [page.id, revision.article_id]) {
       await expect(articles.archive({ article_id })).rejects.toThrow(/club page/);
       await expect(articles.delete({ article_id })).rejects.toThrow(/club page/);
     }
 
     expect(await status_of(db, page.id)).toBe("published");
-    expect(await status_of(db, revision.id)).toBe("draft");
+    expect(await status_of(db, revision.article_id)).toBe("draft");
   });
 });
 
@@ -409,65 +435,66 @@ describe("superseding drafts", () => {
     const { db, articles } = await setup();
     const [ana] = await add_authors(db, ["Ana"]);
     const draft = await articles.create({ title: "Jama" }, "admin");
-    const { article: source } = await articles.publish(
-      await edit(articles, draft.id, { author_ids: [ana!] }),
+    const source = await articles.publish(
+      await edit(articles, draft.article_id, { author_ids: [ana!] }),
     );
 
-    const revision = await revise(articles, source.id);
+    const revision = await revise(articles, source.article_id);
 
-    expect(revision).toMatchObject({
+    const row = await row_of(db, revision.article_id);
+    expect(row).toMatchObject({
       status: "draft",
-      supersedes_id: source.id,
+      supersedes_id: source.article_id,
       created_by: "admin",
     });
-    expect(revision.articles_to_authors.map((rel) => rel.author.first_name)).toEqual(["Ana"]);
-    expect(await status_of(db, source.id)).toBe("published");
+    expect(row.articles_to_authors.map((rel) => rel.author.first_name)).toEqual(["Ana"]);
+    expect(await status_of(db, source.article_id)).toBe("published");
   });
 
   test("a second revision of the same article reuses the open draft", async () => {
     const { articles } = await setup();
     const source = await publish_new(articles, "Jama");
 
-    const first = await revise(articles, source.id);
-    const again = await revise(articles, source.id);
+    const first = await revise(articles, source.article_id);
+    const again = await revise(articles, source.article_id);
 
-    expect(again.id).toBe(first.id);
+    expect(again).toEqual(first);
   });
 
   test("an article being unarchived stays archived, and cannot be archived again", async () => {
     const { db, articles } = await setup();
     const source = await publish_new(articles, "Jama");
-    await articles.archive({ article_id: source.id });
+    await articles.archive(source);
 
-    const revision = await revise(articles, source.id);
+    const revision = await revise(articles, source.article_id);
 
-    expect(await status_of(db, source.id)).toBe("archived");
-    await expect(articles.archive({ article_id: revision.id })).rejects.toThrow(/Cannot archive/);
-    expect(await status_of(db, revision.id)).toBe("draft");
+    expect(await status_of(db, source.article_id)).toBe("archived");
+    await expect(articles.archive(revision)).rejects.toThrow(/Cannot archive/);
+    expect(await status_of(db, revision.article_id)).toBe("draft");
   });
 
   test("a draft cannot be revised", async () => {
     const { articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
 
-    await expect(revise(articles, draft.id)).rejects.toThrow(/Cannot revise/);
+    await expect(revise(articles, draft.article_id)).rejects.toThrow(/Cannot revise/);
   });
 });
 
-describe("discard_draft", () => {
+describe("discard", () => {
   test.each(["published", "archived"] as const)(
     "cancels a revision and leaves its %s source as it was",
     async (status) => {
       const { db, articles } = await setup();
       const source = await publish_new(articles, "Jama");
-      if (status === "archived") await articles.archive({ article_id: source.id });
-      const before = await row_of(db, source.id);
-      const revision = await revise(articles, source.id);
+      if (status === "archived") await articles.archive(source);
+      const before = await row_of(db, source.article_id);
+      const revision = await revise(articles, source.article_id);
 
-      await articles.discard_draft({ article_id: revision.id });
+      expect(await articles.discard(revision)).toEqual({ article_id: source.article_id });
 
-      expect(await status_of(db, revision.id)).toBe("deleted");
-      expect(await row_of(db, source.id)).toEqual(before);
+      expect(await status_of(db, revision.article_id)).toBe("deleted");
+      expect(await row_of(db, source.article_id)).toEqual(before);
     },
   );
 
@@ -475,7 +502,7 @@ describe("discard_draft", () => {
     const { articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
 
-    await expect(articles.discard_draft({ article_id: draft.id })).rejects.toThrow(/standalone/);
+    await expect(articles.discard(draft)).rejects.toThrow(/standalone/);
   });
 });
 
@@ -487,8 +514,8 @@ describe("publishing a revision", () => {
     const new_image = await insert_media(db);
     const crop = { x: 1, y: 2, width: 30, height: 40 };
     const draft = await articles.create({ title: "Jama" }, "admin");
-    const { article: source } = await articles.publish({
-      article_id: draft.id,
+    const source = await articles.publish({
+      article_id: draft.article_id,
       draft: {
         title: "Jama",
         content: paragraph("Staro"),
@@ -497,10 +524,11 @@ describe("publishing a revision", () => {
         author_ids: [ana!],
       },
     });
-    const revision = await revise(articles, source.id);
+    const { created_at } = await row_of(db, source.article_id);
+    const revision = await revise(articles, source.article_id);
 
-    const { article } = await articles.publish(
-      await edit(articles, revision.id, {
+    const published = await articles.publish(
+      await edit(articles, revision.article_id, {
         content: paragraph("Novo"),
         thumbnail: { media_id: new_image.id, crop: { ...crop, x: 5 } },
         // Ana is on both versions, which a naive swap of the links would trip over.
@@ -508,19 +536,20 @@ describe("publishing a revision", () => {
       }),
     );
 
+    expect(published.article_id).toBe(source.article_id);
+    const article = await row_of(db, source.article_id);
     expect(article).toMatchObject({
-      id: source.id,
       status: "published",
       supersedes_id: null,
-      created_at: source.created_at,
+      created_at,
       content_json: paragraph("Novo"),
       thumbnail_media_id: new_image.id,
       thumbnail_x: 5,
     });
     expect(article.articles_to_authors.map((rel) => rel.author.first_name)).toEqual(["Bor", "Ana"]);
-    expect(await links(db, source.id)).toEqual([new_image.id]);
+    expect(await links(db, source.article_id)).toEqual([new_image.id]);
 
-    const retired = await row_of(db, revision.id);
+    const retired = await row_of(db, revision.article_id);
     expect(retired).toMatchObject({
       status: "deleted",
       content_json: paragraph("Staro"),
@@ -530,23 +559,23 @@ describe("publishing a revision", () => {
     });
     expect(retired.deleted_at).toBeInstanceOf(Date);
     expect(retired.articles_to_authors.map((rel) => rel.author.first_name)).toEqual(["Ana"]);
-    expect(await links(db, revision.id)).toEqual([old_image.id]);
+    expect(await links(db, revision.article_id)).toEqual([old_image.id]);
   });
 
   test("a new title mints a new primary slug; reverting it promotes the old one back", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const source = await publish_new(articles, "Jama");
 
-    const renamed = await publish(articles, (await revise(articles, source.id)).id, "Velika jama");
+    const renamed = await publish_revision(articles, source.article_id, { title: "Velika jama" });
     expect(renamed.slug).toBe("velika-jama");
-    expect(slug_pairs(renamed.article)).toEqual([
+    expect(slug_pairs(await row_of(db, source.article_id))).toEqual([
       ["jama", false],
       ["velika-jama", true],
     ]);
 
-    const reverted = await publish(articles, (await revise(articles, source.id)).id, "Jama");
+    const reverted = await publish_revision(articles, source.article_id, { title: "Jama" });
     expect(reverted.slug).toBe("jama");
-    expect(slug_pairs(reverted.article)).toEqual([
+    expect(slug_pairs(await row_of(db, source.article_id))).toEqual([
       ["jama", true],
       ["velika-jama", false],
     ]);
@@ -556,9 +585,9 @@ describe("publishing a revision", () => {
     const { articles } = await setup();
     const first = await publish_new(articles, "Jama");
     const second = await publish_new(articles, "Jama");
-    await articles.delete({ article_id: first.id });
+    await articles.delete(first);
 
-    const { slug } = await publish(articles, (await revise(articles, second.id)).id, "Jama");
+    const { slug } = await publish_revision(articles, second.article_id, { title: "Jama" });
 
     expect(slug).toBe("jama-2");
   });
@@ -566,21 +595,18 @@ describe("publishing a revision", () => {
   test("a republished article comes back under every slug, date and legacy id it had", async () => {
     const { db, articles } = await setup();
     const source = await publish_new(articles, "Jama");
-    await db.update(Article).set({ legacy_id: 1234 }).where(eq(Article.id, source.id));
-    await publish(articles, (await revise(articles, source.id)).id, "Velika jama");
-    await articles.archive({ article_id: source.id });
+    await db.update(Article).set({ legacy_id: 1234 }).where(eq(Article.id, source.article_id));
+    const { published_at } = await row_of(db, source.article_id);
+    await publish_revision(articles, source.article_id, { title: "Velika jama" });
+    await articles.archive(source);
 
-    const { article } = await publish(
-      articles,
-      (await revise(articles, source.id)).id,
-      "Velika jama",
-    );
+    await publish_revision(articles, source.article_id, { title: "Velika jama" });
 
+    const article = await row_of(db, source.article_id);
     expect(article).toMatchObject({
-      id: source.id,
       status: "published",
       archived_at: null,
-      published_at: source.published_at,
+      published_at,
       legacy_id: 1234,
     });
     expect(slug_pairs(article)).toEqual([
@@ -590,66 +616,56 @@ describe("publishing a revision", () => {
   });
 
   test("an archived draft gets its first slug and date when it is finally published", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
-    await articles.archive({ article_id: draft.id });
+    await articles.archive(draft);
 
-    const { article, slug } = await publish(
-      articles,
-      (await revise(articles, draft.id)).id,
-      "Jama",
-    );
+    const published = await publish_revision(articles, draft.article_id, { title: "Jama" });
 
-    expect(article.id).toBe(draft.id);
-    expect(slug).toBe("jama");
-    expect(article.published_at).toBeInstanceOf(Date);
+    expect(published).toEqual({ article_id: draft.article_id, slug: "jama" });
+    expect((await row_of(db, draft.article_id)).published_at).toBeInstanceOf(Date);
   });
 
   test("a date picked on the revision wins over the source's, saved earlier or not", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const source = await publish_new(articles, "Jama");
-    const picked = new Date("2019-05-05T00:00:00Z");
+    const date_of_source = async () => (await row_of(db, source.article_id)).published_at;
 
-    const saved = await revise(articles, source.id);
-    await articles.save(await edit(articles, saved.id, { published_at: picked }));
-    const after_save = await publish(articles, saved.id, "Jama");
-    expect(after_save.article.published_at).toEqual(picked);
+    const picked = new Date("2019-05-05T00:00:00Z");
+    const saved = await revise(articles, source.article_id);
+    await articles.save(await edit(articles, saved.article_id, { published_at: picked }));
+    await publish(articles, saved.article_id, "Jama");
+    expect(await date_of_source()).toEqual(picked);
 
     const later = new Date("2020-06-06T00:00:00Z");
-    const direct = await articles.publish(
-      await edit(articles, (await revise(articles, source.id)).id, { published_at: later }),
-    );
-    expect(direct.article.published_at).toEqual(later);
+    await publish_revision(articles, source.article_id, { published_at: later });
+    expect(await date_of_source()).toEqual(later);
   });
 
   test("clearing the date on a revision publishes it as new", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
     const draft = await articles.create({ title: "Jama" }, "admin");
     const old = new Date("2019-05-05T00:00:00Z");
-    const { article: source } = await articles.publish(
-      await edit(articles, draft.id, { published_at: old }),
+    const source = await articles.publish(
+      await edit(articles, draft.article_id, { published_at: old }),
     );
     const started = Date.now();
 
-    const { article } = await articles.publish(
-      await edit(articles, (await revise(articles, source.id)).id, { published_at: null }),
-    );
+    await publish_revision(articles, source.article_id, { published_at: null });
 
-    expect(article.published_at!.getTime()).toBeGreaterThanOrEqual(started);
+    const { published_at } = await row_of(db, source.article_id);
+    expect(published_at!.getTime()).toBeGreaterThanOrEqual(started);
   });
 
   test("a club page keeps its slug when its revision is retitled", async () => {
     const { db, articles } = await setup();
     const page = await insert_club_page(db, "klub", "Klub");
 
-    const { article, slug } = await publish(
-      articles,
-      (await revise(articles, page.id)).id,
-      "O našem klubu",
-    );
+    const published = await publish_revision(articles, page.id, { title: "O našem klubu" });
 
-    expect(article).toMatchObject({ id: page.id, title: "O našem klubu" });
-    expect(slug).toBe("klub");
+    expect(published).toEqual({ article_id: page.id, slug: "klub" });
+    const article = await row_of(db, page.id);
+    expect(article.title).toBe("O našem klubu");
     expect(slug_pairs(article)).toEqual([["klub", true]]);
   });
 });
@@ -661,7 +677,7 @@ describe("telling the public cache", () => {
     const source = await publish_new(articles, "Jama");
     expect(public_changed).toHaveBeenCalledTimes(1);
 
-    await publish(articles, (await revise(articles, source.id)).id, "Jama");
+    await publish_revision(articles, source.article_id, { title: "Jama" });
     expect(public_changed).toHaveBeenCalledTimes(2);
   });
 
@@ -671,11 +687,11 @@ describe("telling the public cache", () => {
     public_changed.mockClear();
 
     const draft = await articles.create({ title: "Brezno" }, "admin");
-    const revision = await revise(articles, source.id);
-    for (const { id } of [draft, revision]) {
-      await articles.save(await edit(articles, id, { title: "Novo" }));
+    const revision = await revise(articles, source.article_id);
+    for (const { article_id } of [draft, revision]) {
+      await articles.save(await edit(articles, article_id, { title: "Novo" }));
     }
-    await articles.discard_draft({ article_id: revision.id });
+    await articles.discard(revision);
 
     expect(public_changed).not.toHaveBeenCalled();
   });
@@ -686,54 +702,56 @@ describe("telling the public cache", () => {
       const { articles, public_changed } = await setup();
       const direct = await publish_new(articles, "Jama");
       const revised = await publish_new(articles, "Brezno");
-      const revision = await revise(articles, revised.id);
+      const revision = await revise(articles, revised.article_id);
       const draft = await articles.create({ title: "Osnutek" }, "admin");
       public_changed.mockClear();
 
-      await articles[command]({ article_id: draft.id });
+      await articles[command](draft);
       expect(public_changed).not.toHaveBeenCalled();
 
-      await articles[command]({ article_id: direct.id });
+      await articles[command](direct);
       expect(public_changed).toHaveBeenCalledTimes(1);
 
-      await articles[command]({ article_id: revision.id });
+      await articles[command](revision);
       expect(public_changed).toHaveBeenCalledTimes(2);
     },
   );
 
   test("deleting an archived article does not", async () => {
     const { articles, public_changed } = await setup();
-    const { id } = await publish_new(articles, "Jama");
-    await articles.archive({ article_id: id });
+    const { article_id } = await publish_new(articles, "Jama");
+    await articles.archive({ article_id });
     public_changed.mockClear();
 
-    await articles.delete({ article_id: id });
+    await articles.delete({ article_id });
 
     expect(public_changed).not.toHaveBeenCalled();
   });
 
   test("happens after the commit, so a page rendered right then is current", async () => {
     const { db, articles, public_changed } = await setup();
-    const { id } = await publish_new(articles, "Jama");
+    const { article_id } = await publish_new(articles, "Jama");
     const seen: string[] = [];
     // Inside the transaction this query would wait for it forever.
-    public_changed.mockImplementation(async () => void seen.push(await status_of(db, id)));
+    public_changed.mockImplementation(async () => void seen.push(await status_of(db, article_id)));
 
-    await articles.archive({ article_id: id });
-    await articles.delete({ article_id: (await publish_new(articles, "Brezno")).id });
+    await articles.archive({ article_id });
+    await articles.delete(await publish_new(articles, "Brezno"));
 
     expect(seen[0]).toBe("archived");
     expect(seen).toHaveLength(3);
   });
 
   test("a failure there does not lose what was published", async () => {
-    const { articles, public_changed } = await setup();
+    const { db, articles, public_changed } = await setup();
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     public_changed.mockImplementation(() => {
       throw new Error("cache is down");
     });
 
-    expect((await publish_new(articles, "Jama")).status).toBe("published");
+    const { article_id } = await publish_new(articles, "Jama");
+
+    expect(await status_of(db, article_id)).toBe("published");
     expect(log).toHaveBeenCalled();
     log.mockRestore();
   });
@@ -781,11 +799,11 @@ describe("what belongs to a version", () => {
         thumbnail_width: 3,
         thumbnail_height: 4,
       })
-      .where(eq(Article.id, source.id));
+      .where(eq(Article.id, source.article_id));
 
-    const revision = await articles.create_superseding_draft({ article_id: source.id }, "admin");
+    const revision = await revise(articles, source.article_id);
 
-    expect(revision).toMatchObject({
+    expect(await row_of(db, revision.article_id)).toMatchObject({
       title: "Zgodovina",
       article_kind: "content",
       published_at,

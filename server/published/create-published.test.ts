@@ -22,16 +22,13 @@ async function publish(
   content: { blocks: { type: string; data: object }[] } | null = null,
 ) {
   const draft = await articles.create({ title }, "admin");
-  const { article } = await articles.publish(
-    await edit(articles, draft.id, { content, author_ids }),
-  );
-  return article;
+  return articles.publish(await edit(articles, draft.article_id, { content, author_ids }));
 }
 
 /** A published article changes only through a revision. */
 async function retitle({ articles }: Setup, article_id: string, title: string) {
-  const { id } = await articles.create_superseding_draft({ article_id }, "admin");
-  await articles.publish(await edit(articles, id, { title }));
+  const revision = await articles.revise({ article_id }, "admin");
+  await articles.publish(await edit(articles, revision.article_id, { title }));
 }
 
 describe("by_slug", () => {
@@ -86,7 +83,7 @@ describe("by_slug", () => {
   test("a renamed-away slug redirects to the primary one", async () => {
     const ctx = await setup();
     const article = await publish(ctx, "Jama");
-    await retitle(ctx, article.id, "Velika jama");
+    await retitle(ctx, article.article_id, "Velika jama");
 
     expect(await ctx.published.by_slug("jama")).toEqual({
       outcome: "redirect",
@@ -98,10 +95,10 @@ describe("by_slug", () => {
   test("a hidden article is not found under any of its slugs, never redirected", async () => {
     const ctx = await setup();
     const archived = await publish(ctx, "Jama");
-    await retitle(ctx, archived.id, "Velika jama");
-    await ctx.articles.archive({ article_id: archived.id });
+    await retitle(ctx, archived.article_id, "Velika jama");
+    await ctx.articles.archive(archived);
     const deleted = await publish(ctx, "Brezno");
-    await ctx.articles.delete({ article_id: deleted.id });
+    await ctx.articles.delete(deleted);
 
     for (const slug of ["jama", "velika-jama", "brezno"]) {
       expect(await ctx.published.by_slug(slug)).toEqual({ outcome: "not_found" });
@@ -114,7 +111,7 @@ describe("by_slug", () => {
     await ctx.db
       .update(ArticleSlug)
       .set({ is_primary: false })
-      .where(eq(ArticleSlug.article_id, article.id));
+      .where(eq(ArticleSlug.article_id, article.article_id));
 
     expect(await ctx.published.by_slug("jama")).toEqual({ outcome: "not_found" });
   });
@@ -142,7 +139,7 @@ describe("images", () => {
     const cover = await insert_media(ctx.db, { width: 2000, height: 1500, thumbhash: "BBBB" });
     const draft = await ctx.articles.create({ title: "Jama" }, "admin");
     await ctx.articles.publish(
-      await edit(ctx.articles, draft.id, {
+      await edit(ctx.articles, draft.article_id, {
         content: { blocks: [image_block(body.url)] },
         thumbnail: { media_id: cover.id, crop: { x: 10, y: 20, width: 50, height: 28 } },
       }),
@@ -170,7 +167,7 @@ describe("images", () => {
     const cover = await insert_media(ctx.db, { width: 2000, height: 1500 });
     const draft = await ctx.articles.create({ title: "Jama" }, "admin");
     await ctx.articles.publish(
-      await edit(ctx.articles, draft.id, {
+      await edit(ctx.articles, draft.article_id, {
         thumbnail: { media_id: cover.id, crop: { x: 0, y: 0, width: 100, height: 56 } },
       }),
     );
@@ -191,7 +188,7 @@ describe("images", () => {
     const pdf = await insert_media(ctx.db, { ext: "pdf", width: null, height: null });
     const draft = await ctx.articles.create({ title: "Jama" }, "admin");
     await ctx.articles.publish(
-      await edit(ctx.articles, draft.id, { thumbnail: { media_id: pdf.id, crop: null } }),
+      await edit(ctx.articles, draft.article_id, { thumbnail: { media_id: pdf.id, crop: null } }),
     );
 
     const { cards } = await ctx.published.feed({ limit: 5 });
@@ -254,31 +251,29 @@ describe("by_content_page", () => {
 describe("by_legacy_id", () => {
   async function publish_with_legacy_id(ctx: Setup, title: string, legacy_id: number) {
     const article = await publish(ctx, title);
-    await ctx.db.update(Article).set({ legacy_id }).where(eq(Article.id, article.id));
+    await ctx.db.update(Article).set({ legacy_id }).where(eq(Article.id, article.article_id));
     return article;
   }
 
   test("finds a published article by its legacy id, under the primary slug", async () => {
     const ctx = await setup();
     const article = await publish_with_legacy_id(ctx, "Jama", 42);
-    await retitle(ctx, article.id, "Velika jama");
+    await retitle(ctx, article.article_id, "Velika jama");
 
     expect(await ctx.published.by_legacy_id(42)).toEqual({ outcome: "found", slug: "velika-jama" });
   });
 
   test("a hidden article, a content page and an unknown id are not found", async () => {
     const ctx = await setup();
-    await ctx.articles
-      .create({ title: "Osnutek" }, "admin")
-      .then(({ id }) => ctx.db.update(Article).set({ legacy_id: 1 }).where(eq(Article.id, id)));
-    await ctx.articles.archive({
-      article_id: (await publish_with_legacy_id(ctx, "Arhiv", 2)).id,
-    });
-    await ctx.articles.delete({
-      article_id: (await publish_with_legacy_id(ctx, "Brisano", 3)).id,
-    });
+    const draft = await ctx.articles.create({ title: "Osnutek" }, "admin");
+    await ctx.db.update(Article).set({ legacy_id: 1 }).where(eq(Article.id, draft.article_id));
+    await ctx.articles.archive(await publish_with_legacy_id(ctx, "Arhiv", 2));
+    await ctx.articles.delete(await publish_with_legacy_id(ctx, "Brisano", 3));
     const page = await publish_with_legacy_id(ctx, "Klub", 4);
-    await ctx.db.update(Article).set({ article_kind: "content" }).where(eq(Article.id, page.id));
+    await ctx.db
+      .update(Article)
+      .set({ article_kind: "content" })
+      .where(eq(Article.id, page.article_id));
 
     for (const id of [1, 2, 3, 4, 5]) {
       expect(await ctx.published.by_legacy_id(id)).toEqual({ outcome: "not_found" });
@@ -291,7 +286,7 @@ describe("by_legacy_id", () => {
     await ctx.db
       .update(ArticleSlug)
       .set({ is_primary: false })
-      .where(eq(ArticleSlug.article_id, article.id));
+      .where(eq(ArticleSlug.article_id, article.article_id));
 
     expect(await ctx.published.by_legacy_id(7)).toEqual({ outcome: "not_found" });
   });
@@ -299,8 +294,10 @@ describe("by_legacy_id", () => {
   test("the legacy id follows a retitled revision to its new slug", async () => {
     const ctx = await setup();
     const source = await publish_with_legacy_id(ctx, "Jama", 9);
-    const draft = await ctx.articles.create_superseding_draft({ article_id: source.id }, "admin");
-    await ctx.articles.publish(await edit(ctx.articles, draft.id, { title: "Velika jama" }));
+    const draft = await ctx.articles.revise(source, "admin");
+    await ctx.articles.publish(
+      await edit(ctx.articles, draft.article_id, { title: "Velika jama" }),
+    );
 
     expect(await ctx.published.by_legacy_id(9)).toEqual({ outcome: "found", slug: "velika-jama" });
   });
@@ -323,7 +320,7 @@ describe("feed", () => {
       await ctx.db
         .update(Article)
         .set({ published_at: sql`${at}::timestamptz` })
-        .where(eq(Article.id, article.id));
+        .where(eq(Article.id, article.article_id));
     }
   }
 
@@ -387,9 +384,9 @@ describe("feed", () => {
     await seed(ctx, { Objavljena: "2026-01-01 10:00+00" });
     await ctx.articles.create({ title: "Osnutek" }, "admin");
     const archived = await publish(ctx, "Arhivirana");
-    await ctx.articles.archive({ article_id: archived.id });
+    await ctx.articles.archive(archived);
     const deleted = await publish(ctx, "Izbrisana");
-    await ctx.articles.delete({ article_id: deleted.id });
+    await ctx.articles.delete(deleted);
     await insert_club_page(ctx.db, "zgodovina", "Zgodovina");
 
     const { cards } = await ctx.published.feed({ limit: 10 });
@@ -440,23 +437,23 @@ describe("sitemap_entries", () => {
   test("lists each published news article once, under its primary slug and publish date", async () => {
     const ctx = await setup();
     const renamed = await publish(ctx, "Jama");
-    await retitle(ctx, renamed.id, "Velika jama");
+    await retitle(ctx, renamed.article_id, "Velika jama");
     await ctx.db
       .update(Article)
       .set({ published_at: sql`'2026-01-01 10:00+00'::timestamptz` })
-      .where(eq(Article.id, renamed.id));
+      .where(eq(Article.id, renamed.article_id));
     // Everything below is not public news.
     await ctx.articles.create({ title: "Osnutek" }, "admin");
     const archived = await publish(ctx, "Arhivirana");
-    await ctx.articles.archive({ article_id: archived.id });
+    await ctx.articles.archive(archived);
     const deleted = await publish(ctx, "Izbrisana");
-    await ctx.articles.delete({ article_id: deleted.id });
+    await ctx.articles.delete(deleted);
     await insert_club_page(ctx.db, "zgodovina", "Zgodovina");
     const slugless = await publish(ctx, "Brez");
     await ctx.db
       .update(ArticleSlug)
       .set({ is_primary: false })
-      .where(eq(ArticleSlug.article_id, slugless.id));
+      .where(eq(ArticleSlug.article_id, slugless.article_id));
 
     expect(await ctx.published.sitemap_entries()).toEqual([
       { slug: "velika-jama", published_at: "2026-01-01T10:00:00.000Z" },

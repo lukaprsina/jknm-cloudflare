@@ -1,4 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
+import { found, one } from "../article/article-rows";
 import type { Db } from "../db";
 import { Author } from "../db/schema";
 import { resilient, type PublicChanged } from "../public-changed";
@@ -13,12 +14,16 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
   return {
     /** Changes nothing public: a new guest has no bylines yet. */
     async add_guest(input: { first_name: string; last_name: string }) {
-      const [guest] = await db
-        .insert(Author)
-        .values({ author_type: "guest", first_name: input.first_name, last_name: input.last_name })
-        .returning();
-      if (!guest) throw new Error("Guest was not created");
-      return guest;
+      return one(
+        await db
+          .insert(Author)
+          .values({
+            author_type: "guest",
+            first_name: input.first_name,
+            last_name: input.last_name,
+          })
+          .returning({ id: Author.id }),
+      );
     },
 
     /** Reports a public change without checking for public bylines: renames are rare, a purge is cheap. */
@@ -27,10 +32,9 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
         .update(Author)
         .set({ first_name: input.first_name, last_name: input.last_name })
         .where(and(eq(Author.id, input.id), eq(Author.author_type, "guest")))
-        .returning();
-      if (!guest) throw new Error("Guest author not found");
+        .returning({ id: Author.id });
+      found(guest, "Guest author");
       await announce();
-      return guest;
     },
 
     /** Removes the guests from every article they are credited on. */
@@ -38,9 +42,8 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
       const deleted = await db
         .delete(Author)
         .where(and(eq(Author.author_type, "guest"), inArray(Author.id, input.ids)))
-        .returning();
+        .returning({ id: Author.id });
       if (deleted.length > 0) await announce();
-      return deleted;
     },
   };
 }

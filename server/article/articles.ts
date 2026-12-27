@@ -105,12 +105,6 @@ const edited_version = (row: ArticleRow, draft: Draft): Version => ({
   author_ids: draft.author_ids,
 });
 
-async function load_draft(executor: Db | DbTransaction, article_id: string) {
-  const article = found(await find_article_with_relations(executor, eq(Article.id, article_id)));
-  assert_can("load", article);
-  return to_draft(article);
-}
-
 /** Makes a row hold a version: its columns, authors and media links. */
 async function write_version(
   tx: DbTransaction,
@@ -141,6 +135,9 @@ async function write_version(
  * The article lifecycle. An article is one row for its whole life: its id,
  * slugs and `legacy_id` never move. A revision is a draft beside it, and
  * publishing the revision writes its version into the article's row.
+ *
+ * A command returns the id of the article to go on with, never its row: `load`
+ * is the one way to read an article here.
  */
 export function create_articles({ db, public_changed }: { db: Db; public_changed: PublicChanged }) {
   const announce = resilient(public_changed);
@@ -154,26 +151,28 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
             status: "draft",
             created_by: actor_id,
           })
-          .returning(),
+          .returning({ article_id: Article.id }),
       );
     },
 
     /** What the editor opens to edit. Only a draft: anything else is edited through a revision. */
-    async load(article_id: string) {
-      return load_draft(db, article_id);
+    async load(input: { article_id: string }) {
+      const article = found(
+        await find_article_with_relations(db, eq(Article.id, input.article_id)),
+      );
+      assert_can("load", article);
+      return to_draft(article);
     },
 
     /**
-     * Replaces everything an admin edits, and returns it as stored. Fails when
-     * the thumbnail's media does not exist (its foreign key), rather than
-     * dropping the thumbnail unnoticed.
+     * Replaces everything an admin edits. Fails when the thumbnail's media does
+     * not exist (its foreign key), rather than dropping the thumbnail unnoticed.
      */
     async save(input: EditInput) {
-      return db.transaction(async (tx) => {
+      await db.transaction(async (tx) => {
         const { article: row } = await lock_with_source(tx, input.article_id);
         assert_can("save", row);
         await write_version(tx, row.id, edited_version(row, input.draft));
-        return load_draft(tx, row.id);
       });
     },
 
@@ -198,78 +197,63 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
           await write_version(tx, row.id, await stored_version(tx, source), deleted_now());
         }
         await write_version(tx, target.id, next, { status: "published", archived_at: null });
-
-        const article = found(
-          await find_article_with_relations(tx, eq(Article.id, target.id)),
-          "Published article",
-        );
-        return { article, slug };
+        return { article_id: target.id, slug };
       });
       await announce();
       return result;
     },
 
-    /** Hides an article, closing its open revision. On a revision, archives its source. */
+    /**
+     * Hides an article, closing its open revision, and returns the one now
+     * archived: on a revision, its source.
+     */
     async archive(input: { article_id: string }) {
-      const { archived, was_public } = await db.transaction(async (tx) => {
+      const { article_id, was_public } = await db.transaction(async (tx) => {
         const target = await lock_to_take_down(tx, input.article_id, "archive");
         await tx
           .update(Article)
           .set({ status: "archived", archived_at: new Date() })
           .where(eq(Article.id, target.id));
-        return {
-          archived: await find_article_with_relations(tx, eq(Article.id, target.id)),
-          was_public: target.status === "published",
-        };
+        return { article_id: target.id, was_public: target.status === "published" };
       });
       if (was_public) await announce();
-      return archived;
+      return { article_id };
     },
 
     /**
      * Deletes an article for good, with its open revision. On a revision this
      * deletes the source too ("take the article down"); to cancel just the
-     * revision, use `discard_draft`.
+     * revision, use `discard`.
      */
     async delete(input: { article_id: string }) {
-      const { deleted, was_public } = await db.transaction(async (tx) => {
+      const was_public = await db.transaction(async (tx) => {
         const target = await lock_to_take_down(tx, input.article_id, "delete");
-        return {
-          deleted: one(
-            await tx
-              .update(Article)
-              .set(deleted_now())
-              .where(eq(Article.id, target.id))
-              .returning(),
-          ),
-          was_public: target.status === "published",
-        };
+        await tx.update(Article).set(deleted_now()).where(eq(Article.id, target.id));
+        return target.status === "published";
       });
       if (was_public) await announce();
-      return deleted;
     },
 
-    /** Cancels a revision. Its source was never touched, so there is nothing to restore. */
-    async discard_draft(input: { article_id: string }) {
+    /** Cancels a revision and returns its source, which was never touched. */
+    async discard(input: { article_id: string }) {
       return db.transaction(async (tx) => {
         const { article: draft, source } = await lock_with_source(tx, input.article_id);
         assert_can("discard", draft);
         if (!source) {
-          throw new Error("Only a superseding draft can be discarded; delete a standalone draft");
+          throw new Error("Only a revision can be discarded; delete a standalone draft");
         }
-        return one(
-          await tx.update(Article).set(deleted_now()).where(eq(Article.id, draft.id)).returning(),
-        );
+        await tx.update(Article).set(deleted_now()).where(eq(Article.id, draft.id));
+        return { article_id: source.id };
       });
     },
 
     /**
-     * Starts a revision of a `published` or `archived` article. The source stays
-     * as it is, live or hidden, until the draft is published. Asking again while
-     * a draft is open returns that draft.
+     * Starts a revision of a `published` or `archived` article and returns the
+     * draft. The source stays as it is, live or hidden, until the draft is
+     * published. Asking again while a draft is open returns that draft.
      */
-    async create_superseding_draft(input: { article_id: string }, actor_id: string) {
-      const draft_id = await db.transaction(async (tx) => {
+    async revise(input: { article_id: string }, actor_id: string) {
+      return db.transaction(async (tx) => {
         const source = await lock(tx, input.article_id);
         assert_can("revise", source);
 
@@ -277,7 +261,7 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
           where: open_revision_of(source.id),
           columns: { id: true },
         });
-        if (open_draft) return open_draft.id;
+        if (open_draft) return { article_id: open_draft.id };
 
         const draft = one(
           await tx
@@ -291,10 +275,8 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
             .returning({ id: Article.id }),
         );
         await write_version(tx, draft.id, await stored_version(tx, source));
-        return draft.id;
+        return { article_id: draft.id };
       });
-
-      return found(await find_article_with_relations(db, eq(Article.id, draft_id)), "Draft");
     },
   };
 }

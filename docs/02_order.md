@@ -93,7 +93,7 @@ What the lifecycle expects from the admin pages:
 - `load`, `save` and `publish` share one `Draft` with every field present, so send back the whole draft. The last save wins on every field: decide with autosave how a tab learns that the draft changed elsewhere.
 - `load` is for editing and refuses everything but a draft. Previewing an archived or deleted article (ADR-0001) needs its own read.
 - The thumbnail is a `media` id, so only an uploaded file can be picked; offer images only, since a card ignores anything else. A save fails if that media row is gone.
-- Publishing a revision returns its source, not the draft: leave `/uredi/<draft id>` for the returned id, and redirect a retired draft's URL to its source.
+- Publishing, archiving or discarding a revision returns the id of its source, not the draft: leave `/uredi/<draft id>` for the returned id, and redirect a retired draft's URL to its source.
 - Do not offer archive on a revision of an archived article, nor archive or delete on a club page or its revision; the server refuses them.
 - The archive list leaves out an article that has an open revision.
 - Actions pass `expire_public` as `public_changed`. Draft work expires nothing, so an action whose result shows in an admin list calls `refresh()` itself (it refreshes the client and purges nothing); saving from the editor should not.
