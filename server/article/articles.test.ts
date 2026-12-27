@@ -298,11 +298,13 @@ describe("slug collisions", () => {
     (await publish_new(articles, title)).slug;
 
   test("a second live article with the same title gets a numbered slug", async () => {
-    const { articles } = await setup();
+    const { db, articles } = await setup();
 
     expect(await slug_for(articles, "Jama")).toBe("jama");
     expect(await slug_for(articles, "Jama")).toBe("jama-2");
-    expect(await slug_for(articles, "Jama")).toBe("jama-3");
+    const third = await publish_new(articles, "Jama");
+    expect(third.slug).toBe("jama-3");
+    expect(slug_pairs(await row_of(db, third.article_id))).toEqual([["jama-3", true]]);
   });
 
   test("a deleted article's slug is reusable, since its URL is a dead end", async () => {

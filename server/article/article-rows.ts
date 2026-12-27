@@ -1,7 +1,7 @@
 import { asc, type SQL } from "drizzle-orm";
 import { PUBLIC_AUTHOR_COLUMNS } from "../author/public-shape";
 import type { Crop } from "../../lib/media-url";
-import type { Db, DbTransaction } from "../db";
+import type { Db } from "../db";
 import { Article, ArticlesToAuthors } from "../db/schema";
 
 export type ArticleRow = typeof Article.$inferSelect;
@@ -35,8 +35,8 @@ export const ARTICLE_RELATIONS = {
   thumbnail_media: true,
 } as const;
 
-export function find_article_with_relations(executor: Db | DbTransaction, where: SQL) {
-  return executor.query.Article.findFirst({ where, with: ARTICLE_RELATIONS });
+export function find_article_with_relations(db: Db, where: SQL) {
+  return db.query.Article.findFirst({ where, with: ARTICLE_RELATIONS });
 }
 
 export type CropColumns = Pick<

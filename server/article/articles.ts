@@ -136,8 +136,8 @@ async function write_version(
  * slugs and `legacy_id` never move. A revision is a draft beside it, and
  * publishing the revision writes its version into the article's row.
  *
- * A command returns the id of the article to go on with, never its row: `load`
- * is the one way to read an article here.
+ * No command returns a row. One that leaves an article to go on with returns
+ * its id, and `load` is the one way to read an article here.
  */
 export function create_articles({ db, public_changed }: { db: Db; public_changed: PublicChanged }) {
   const announce = resilient(public_changed);

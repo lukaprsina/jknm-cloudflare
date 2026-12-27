@@ -1,5 +1,4 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { found, one } from "../article/article-rows";
 import type { Db } from "../db";
 import { Author } from "../db/schema";
 import { resilient, type PublicChanged } from "../public-changed";
@@ -14,16 +13,12 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
   return {
     /** Changes nothing public: a new guest has no bylines yet. */
     async add_guest(input: { first_name: string; last_name: string }) {
-      return one(
-        await db
-          .insert(Author)
-          .values({
-            author_type: "guest",
-            first_name: input.first_name,
-            last_name: input.last_name,
-          })
-          .returning({ id: Author.id }),
-      );
+      const [guest] = await db
+        .insert(Author)
+        .values({ author_type: "guest", first_name: input.first_name, last_name: input.last_name })
+        .returning({ id: Author.id });
+      if (!guest) throw new Error("Guest was not created");
+      return guest;
     },
 
     /** Reports a public change without checking for public bylines: renames are rare, a purge is cheap. */
@@ -33,7 +28,7 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
         .set({ first_name: input.first_name, last_name: input.last_name })
         .where(and(eq(Author.id, input.id), eq(Author.author_type, "guest")))
         .returning({ id: Author.id });
-      found(guest, "Guest author");
+      if (!guest) throw new Error("Guest author not found");
       await announce();
     },
 
