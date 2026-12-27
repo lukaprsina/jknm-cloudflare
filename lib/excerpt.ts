@@ -1,8 +1,13 @@
 import type { ArticleContentType } from "@/server/db/schema";
-import { strip_html_to_text } from "./inline-html";
-import { parse_stored_block } from "./stored-block";
+import { plain_text } from "./inline-html";
+import { prepare_article, type ListItem } from "./prepare-article";
 
 const MAX_LENGTH = 200;
+
+const item_texts = ({ children, items }: ListItem): string[] => [
+  plain_text(children),
+  ...items.flatMap(item_texts),
+];
 
 /**
  * A card's teaser: the running text of the article's paragraphs and lists, cut
@@ -10,15 +15,14 @@ const MAX_LENGTH = 200;
  * for every imported article.
  */
 export function excerpt_of(content: ArticleContentType | null): string {
-  const parts = (content?.blocks ?? []).flatMap((block) => {
-    const stored = parse_stored_block(block);
-    if (stored?.type === "paragraph") return [stored.data.text ?? ""];
-    if (stored?.type === "list") {
-      return stored.data.items.map((item) => (typeof item === "string" ? item : item.content));
-    }
-    return [];
-  });
-  const text = parts.map(strip_html_to_text).filter(Boolean).join(" ");
+  const text = prepare_article(content)
+    .blocks.flatMap((block) => {
+      if (block.type === "paragraph") return [plain_text(block.children)];
+      if (block.type === "list") return block.items.flatMap(item_texts);
+      return [];
+    })
+    .filter(Boolean)
+    .join(" ");
   if (text.length <= MAX_LENGTH) return text;
   return `${text.slice(0, MAX_LENGTH).replace(/\s*\S*$/, "")}…`;
 }

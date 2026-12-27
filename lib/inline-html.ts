@@ -3,7 +3,7 @@ import { parseDocument } from "htmlparser2";
 /**
  * The inline HTML the editor stores in headings, paragraphs, list items and
  * cells, parsed once into an allowlisted tree. Two readers consume it: React
- * (`components/inline.tsx`) and `strip_html_to_text`. Pure and free of `node:`
+ * (`components/inline.tsx`) and `plain_text`. Pure and free of `node:`
  * imports, so the editor bundle may use it too.
  */
 export type InlineNode =
@@ -45,7 +45,7 @@ export function parse_inline(html: string): InlineNode[] {
   return convert(parseDocument(html).children);
 }
 
-export function inline_text(nodes: InlineNode[]): string {
+function inline_text(nodes: InlineNode[]): string {
   return nodes
     .map((node) => {
       if (typeof node === "string") return node;
@@ -54,7 +54,12 @@ export function inline_text(nodes: InlineNode[]): string {
     .join("");
 }
 
+/** The text without its markup; `<br>` and nbsp become spaces. */
+export function plain_text(nodes: InlineNode[]) {
+  return inline_text(nodes).replaceAll("\u00a0", " ").trim();
+}
+
 /** Plain text of inline HTML: tags gone, entities decoded, `<br>` and nbsp as spaces. */
 export function strip_html_to_text(html: string) {
-  return inline_text(parse_inline(html)).replaceAll("\u00a0", " ").trim();
+  return plain_text(parse_inline(html));
 }

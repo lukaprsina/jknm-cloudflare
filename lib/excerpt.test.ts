@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { excerpt_of } from "./excerpt";
 
 const paragraph = (text: string) => ({ type: "paragraph", data: { text } });
@@ -21,6 +21,21 @@ describe("excerpt_of", () => {
     const excerpt = excerpt_of({ blocks: [paragraph("beseda ".repeat(100))] });
     expect(excerpt.length).toBeLessThanOrEqual(201);
     expect(excerpt).toMatch(/beseda…$/);
+  });
+
+  test("reads nested list items in the order they are shown", () => {
+    const items = [{ content: "Ena", items: [{ content: "Ena a" }] }, { content: "Dve" }];
+    const excerpt = excerpt_of({ blocks: [{ type: "list", data: { items } }] });
+    expect(excerpt).toBe("Ena Ena a Dve");
+  });
+
+  test("a malformed block costs only its own text", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const excerpt = excerpt_of({
+      blocks: [paragraph("Prvi."), { type: "list", data: { items: "ne" } }, paragraph("Drugi.")],
+    });
+    log.mockRestore();
+    expect(excerpt).toBe("Prvi. Drugi.");
   });
 
   test("is empty without content", () => {

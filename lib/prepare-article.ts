@@ -1,7 +1,7 @@
+import { z } from "zod";
 import type { ArticleContentType } from "@/server/db/schema";
 import { media_id_of, type PageMedia } from "./media-url";
 import { parse_inline, strip_html_to_text, type InlineNode } from "./inline-html";
-import { parse_stored_block, type StoredListItem } from "./stored-block";
 import { title_to_slug } from "./title-to-slug";
 
 export interface Heading {
@@ -52,14 +52,90 @@ export interface PreparedArticle {
   blocks: PreparedBlock[];
 }
 
+/*
+ * The shapes the editor stores in `content_json`, one per block type this site
+ * renders. `ArticleBlockType.data` is `object` in the schema file because jsonb
+ * is untrusted; parsing here lets the rest of the file read it without casts.
+ * Lenient exactly where the renderer is (optional text, caption, extension,
+ * size): the audit over production content must stay at zero `unknown` blocks.
+ */
+
+/** Editor lists store items either as HTML strings (v1) or as `{ content, items }` objects (v2). */
+type StoredListItem = string | { content: string; items?: StoredListItem[] };
+
+const stored_list_item: z.ZodType<StoredListItem> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.object({ content: z.string(), items: z.array(stored_list_item).optional() }),
+  ]),
+);
+
+const caption = z.string().optional();
+
+const stored_block = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("header"),
+    data: z.object({ text: z.string().optional(), level: z.number() }),
+  }),
+  z.object({ type: z.literal("paragraph"), data: z.object({ text: z.string().optional() }) }),
+  z.object({
+    type: z.literal("list"),
+    data: z.object({ style: z.string().optional(), items: z.array(stored_list_item) }),
+  }),
+  z.object({
+    type: z.literal("image"),
+    data: z.object({
+      file: z.object({ url: z.string(), width: z.number(), height: z.number() }),
+      caption,
+    }),
+  }),
+  z.object({
+    type: z.literal("table"),
+    data: z.object({
+      content: z.array(z.array(z.string())),
+      withHeadings: z.boolean().optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal("embed"),
+    data: z.object({
+      service: z.string(),
+      embed: z.string(),
+      // Only an aspect ratio; unusable values fall back to 16:9.
+      width: z.unknown().optional(),
+      height: z.unknown().optional(),
+      caption,
+    }),
+  }),
+  z.object({
+    type: z.literal("attaches"),
+    data: z.object({
+      title: z.string().optional(),
+      file: z.object({
+        url: z.string(),
+        extension: z.string().optional(),
+        size: z.number().optional(),
+      }),
+    }),
+  }),
+]);
+
+const KNOWN = new Set<string>(stored_block.options.map((option) => option.shape.type.value));
+
+/** Undefined for a block type this site does not render; throws when a known type is malformed. */
+function parse_stored_block(block: { type: string; data: object }) {
+  return KNOWN.has(block.type) ? stored_block.parse(block) : undefined;
+}
+
 /** An embed dimension only sets an aspect ratio, so it must be a finite number above zero. */
 const is_usable_dimension = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
 
 /**
- * Turns stored editor content into what the renderer and the table of
- * contents need: inline HTML parsed once, heading ids assigned once, per-block
- * display decisions made. Pure, so it runs the same wherever it is called.
+ * Turns stored editor content into what the renderer, the table of contents and
+ * the excerpt need: inline HTML parsed once, heading ids assigned once, per-block
+ * display decisions made. The only code on the site that knows the stored block
+ * format; everything else reads the prepared blocks. Pure, so it runs the same wherever it is called.
  * `media` is the article's images by media id: an image block takes its size and
  * ThumbHash from its row, and keeps the stored block size only when it has none.
  * Heading ids are the old site's, because relative links such as

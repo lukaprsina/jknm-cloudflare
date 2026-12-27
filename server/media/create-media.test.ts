@@ -247,9 +247,7 @@ describe("sweep_orphans", () => {
   test("keeps media an article links", async () => {
     const [article] = await db.insert(Article).values({ title: "A" }).returning();
     const linked = await stored_media(hours_ago(500));
-    await db
-      .insert(MediaToArticles)
-      .values({ article_id: article!.id, media_id: linked.id, order: 0 });
+    await db.insert(MediaToArticles).values({ article_id: article!.id, media_id: linked.id });
 
     expect(await media.sweep_orphans({ now })).toBe(0);
     expect(bucket.objects.size).toBe(1);

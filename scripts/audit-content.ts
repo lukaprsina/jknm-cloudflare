@@ -1,5 +1,5 @@
 /**
- * Runs every published article's stored content through `prepare_article` and
+ * Runs every article's stored content, whatever its status, through `prepare_article` and
  * the block renderer, and reports what throws or falls back to `unknown`.
  * Read-only: one `READ ONLY` transaction on the DATABASE_URL in the env file.
  * Usage: vpx scripts/audit-content.ts [env_file]   (default .env.prod-ref)
@@ -26,7 +26,7 @@ const { rows } = await client.query<{
   id: string;
   title: string;
   content_json: ArticleContentType | null;
-}>(`select id, title, content_json from articles where status = 'published'`);
+}>(`select id, title, content_json from articles`);
 await client.query("ROLLBACK");
 client.release();
 await pool.end();
