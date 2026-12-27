@@ -3,7 +3,9 @@
 import { cn } from "cn";
 import { Dialog } from "@base-ui/react/dialog";
 import useEmblaCarousel from "embla-carousel-react";
-import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
+import ChevronLeftIcon from "lucide-react/icons/chevron-left";
+import ChevronRightIcon from "lucide-react/icons/chevron-right";
+import XIcon from "lucide-react/icons/x";
 import { useEffect, useRef, useState } from "react";
 import { Slide } from "./slide";
 import type { LightboxImage } from "./types";

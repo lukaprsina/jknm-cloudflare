@@ -1,6 +1,7 @@
 "use client";
 
-import { MenuIcon, UsersIcon } from "lucide-react";
+import MenuIcon from "lucide-react/icons/menu";
+import UsersIcon from "lucide-react/icons/users";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
