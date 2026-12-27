@@ -73,7 +73,8 @@ const rows = async <T>(query: ReturnType<typeof sql>) =>
 
 /** `drizzle-kit push` against DATABASE_URL, the way the project keeps its schema. */
 function push(...flags: string[]) {
-  return execFileSync("node_modules/.bin/drizzle-kit", ["push", ...flags], {
+  // Through node: Windows cannot execute the shim in `node_modules/.bin`.
+  return execFileSync(process.execPath, ["node_modules/drizzle-kit/bin.cjs", "push", ...flags], {
     encoding: "utf8",
     env: process.env,
   });
