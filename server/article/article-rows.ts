@@ -39,10 +39,13 @@ export function find_article_with_relations(executor: Db | DbTransaction, where:
   return executor.query.Article.findFirst({ where, with: ARTICLE_RELATIONS });
 }
 
+export type CropColumns = Pick<
+  ArticleRow,
+  "thumbnail_x" | "thumbnail_y" | "thumbnail_width" | "thumbnail_height"
+>;
+
 /** The thumbnail's crop, or null when the whole image is shown. The columns are all set or all null. */
-export function stored_crop(
-  row: Pick<ArticleRow, "thumbnail_x" | "thumbnail_y" | "thumbnail_width" | "thumbnail_height">,
-): Crop | null {
+export function stored_crop(row: CropColumns): Crop | null {
   const { thumbnail_x: x, thumbnail_y: y, thumbnail_width: width, thumbnail_height: height } = row;
   return x !== null && y !== null && width !== null && height !== null
     ? { x, y, width, height }

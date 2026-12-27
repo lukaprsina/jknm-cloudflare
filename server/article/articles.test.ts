@@ -49,12 +49,13 @@ describe("load", () => {
     const { db, articles } = await setup();
     const [ana, bor] = await add_authors(db, ["Ana", "Bor"]);
     const cover = await insert_media(db);
+    const image = await insert_media(db);
     const { id: article_id } = await articles.create({ title: "Jama" }, "admin");
     await articles.save({
       article_id,
       draft: {
         title: "Velika jama",
-        content: paragraph("Pozdravljeni"),
+        content: { blocks: [image_block(image.url)] },
         published_at: new Date("2026-08-12T00:00:00Z"),
         thumbnail: { media_id: cover.id, crop },
         author_ids: [bor!, ana!],
@@ -67,6 +68,7 @@ describe("load", () => {
 
     const { updated_at: _after, ...after } = await row_of(db, article_id);
     expect(after).toEqual(before);
+    expect(await links(db, article_id)).toEqual([cover.id, image.id].sort());
     expect(loaded.author_ids).toEqual([bor, ana]);
     expect(loaded.thumbnail).toMatchObject({ media_id: cover.id });
     expect(loaded.thumbnail?.crop === null).toBe(crop === null);
@@ -618,6 +620,22 @@ describe("publishing a revision", () => {
       await edit(articles, (await revise(articles, source.id)).id, { published_at: later }),
     );
     expect(direct.article.published_at).toEqual(later);
+  });
+
+  test("clearing the date on a revision publishes it as new", async () => {
+    const { articles } = await setup();
+    const draft = await articles.create({ title: "Jama" }, "admin");
+    const old = new Date("2019-05-05T00:00:00Z");
+    const { article: source } = await articles.publish(
+      await edit(articles, draft.id, { published_at: old }),
+    );
+    const started = Date.now();
+
+    const { article } = await articles.publish(
+      await edit(articles, (await revise(articles, source.id)).id, { published_at: null }),
+    );
+
+    expect(article.published_at!.getTime()).toBeGreaterThanOrEqual(started);
   });
 
   test("a club page keeps its slug when its revision is retitled", async () => {

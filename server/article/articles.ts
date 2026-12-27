@@ -19,7 +19,7 @@ interface EditInput {
   draft: Draft;
 }
 
-/** The statuses each command accepts. A published article changes only through a revision. */
+/** The statuses each operation accepts. A published article changes only through a revision. */
 const ALLOWED_STATUSES = {
   load: ["draft"],
   save: ["draft"],
@@ -100,7 +100,7 @@ async function stored_version(tx: DbTransaction, article: ArticleRow): Promise<V
 }
 
 /** The version a draft's row holds once an edit is applied to it. */
-const edited_version = (row: ArticleRow, { draft }: EditInput): Version => ({
+const edited_version = (row: ArticleRow, draft: Draft): Version => ({
   columns: { ...version_columns(row), ...draft_columns(draft) },
   author_ids: draft.author_ids,
 });
@@ -158,22 +158,22 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
       );
     },
 
-    /** What the editor opens. Only a draft: a published article is edited through a revision. */
+    /** What the editor opens to edit. Only a draft: anything else is edited through a revision. */
     async load(article_id: string) {
       return load_draft(db, article_id);
     },
 
     /**
-     * Replaces everything a draft holds, and returns it as stored. Fails when
+     * Replaces everything an admin edits, and returns it as stored. Fails when
      * the thumbnail's media does not exist (its foreign key), rather than
      * dropping the thumbnail unnoticed.
      */
     async save(input: EditInput) {
       return db.transaction(async (tx) => {
-        const { article: draft } = await lock_with_source(tx, input.article_id);
-        assert_can("save", draft);
-        await write_version(tx, draft.id, edited_version(draft, input));
-        return load_draft(tx, draft.id);
+        const { article: row } = await lock_with_source(tx, input.article_id);
+        assert_can("save", row);
+        await write_version(tx, row.id, edited_version(row, input.draft));
+        return load_draft(tx, row.id);
       });
     },
 
@@ -184,18 +184,18 @@ export function create_articles({ db, public_changed }: { db: Db; public_changed
      */
     async publish(input: EditInput) {
       const result = await db.transaction(async (tx) => {
-        const { article: draft, source } = await lock_with_source(tx, input.article_id);
-        assert_can("publish", draft);
+        const { article: row, source } = await lock_with_source(tx, input.article_id);
+        assert_can("publish", row);
         if (source) assert_can("revise", source);
 
-        const next = edited_version(draft, input);
+        const next = edited_version(row, input.draft);
         if (!next.columns.title) throw new Error("Cannot publish an article without a title");
         next.columns.published_at ??= new Date();
 
-        const target = source ?? draft;
+        const target = source ?? row;
         const slug = await resolve_publish_slug(tx, target, next.columns.title);
         if (source) {
-          await write_version(tx, draft.id, await stored_version(tx, source), deleted_now());
+          await write_version(tx, row.id, await stored_version(tx, source), deleted_now());
         }
         await write_version(tx, target.id, next, { status: "published", archived_at: null });
 

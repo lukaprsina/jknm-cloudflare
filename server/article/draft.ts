@@ -10,7 +10,7 @@ import { stored_crop, type ArticleRow, type VersionColumns } from "./article-row
 export interface Draft {
   /** Plain text, and the only place the title is kept: the content holds just the body. */
   title: string;
-  /** Null until the first save. */
+  /** Null when nothing has been written. */
   content: ArticleContentType | null;
   /** The date the article will be published under. Null: not picked, so the moment it is published. */
   published_at: Date | null;

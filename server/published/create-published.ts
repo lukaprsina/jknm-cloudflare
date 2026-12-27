@@ -8,6 +8,7 @@ import {
   ARTICLE_RELATIONS,
   find_article_with_relations,
   stored_crop,
+  type CropColumns,
 } from "../article/article-rows";
 import type { Db } from "../db";
 import {
@@ -104,11 +105,7 @@ const THUMBNAIL_MEDIA_COLUMNS = {
   thumbhash: true,
 } as const;
 
-type ThumbnailRow = {
-  thumbnail_x: number | null;
-  thumbnail_y: number | null;
-  thumbnail_width: number | null;
-  thumbnail_height: number | null;
+type ThumbnailRow = CropColumns & {
   thumbnail_media: {
     id: string;
     ext: string;
