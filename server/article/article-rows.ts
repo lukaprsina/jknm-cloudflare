@@ -90,7 +90,6 @@ export const VERSION_COLUMNS = [
   "article_kind",
   "published_at",
   "content_json",
-  "excerpt",
   "thumbnail_media_id",
   "thumbnail_x",
   "thumbnail_y",
