@@ -39,9 +39,9 @@ async function setup() {
   const articles = create_articles(deps);
   const authors = create_authors(deps);
   const guest = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
-  const { id } = await articles.create({ title: "Jama" }, "admin");
-  await articles.publish(await edit(articles, id, { author_ids: [guest.id] }));
-  await db.update(Article).set({ legacy_id: 12 }).where(eq(Article.id, id));
+  const { article_id } = await articles.create({ title: "Jama" }, "admin");
+  await articles.publish(await edit(articles, article_id, { author_ids: [guest.id] }));
+  await db.update(Article).set({ legacy_id: 12 }).where(eq(Article.id, article_id));
   const club_page = await insert_club_page(db, "klub", "Klub");
 
   const read_all = () =>
@@ -55,18 +55,18 @@ async function setup() {
         sitemap: await published.sitemap_entries(),
       };
     });
-  return { db, articles, authors, guest, id, club_page, read_all };
+  return { db, articles, authors, guest, article_id, club_page, read_all };
 }
 
 test("every public read is served from the cache until the public site changes", async () => {
-  const { db, articles, id, read_all } = await setup();
+  const { db, articles, article_id, read_all } = await setup();
   const before = await read_all();
   // Behind the cache's back, so nothing expires it.
   await db.update(Article).set({ status: "archived" });
   expect(await read_all()).toEqual(before);
   await db.update(Article).set({ status: "published" });
 
-  await articles.archive({ article_id: id });
+  await articles.archive({ article_id });
 
   expect(await read_all()).toMatchObject({
     article: { outcome: "not_found" },
@@ -80,8 +80,8 @@ test("a published club page revision reaches its page", async () => {
   const { articles, club_page, read_all } = await setup();
   await read_all();
 
-  const revision = await articles.create_superseding_draft({ article_id: club_page.id }, "admin");
-  await articles.publish(await edit(articles, revision.id, { title: "O klubu" }));
+  const revision = await articles.revise({ article_id: club_page.id }, "admin");
+  await articles.publish(await edit(articles, revision.article_id, { title: "O klubu" }));
 
   expect((await read_all()).club_page).toMatchObject({ page: { title: "O klubu" } });
 });

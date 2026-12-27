@@ -64,7 +64,10 @@ describe.skipIf(!POSTGRES_URL)("saving while the orphan sweep runs", () => {
     await sweeping.commit();
 
     expect((await settled)[0].status).toBe("rejected");
-    expect(await articles.load(article.id)).toMatchObject({ title: "A", thumbnail: null });
+    expect(await articles.load({ article_id: article.id })).toMatchObject({
+      title: "A",
+      thumbnail: null,
+    });
   });
 
   test("a save that meets a file mid-deletion goes through without linking it", async () => {

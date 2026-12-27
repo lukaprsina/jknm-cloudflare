@@ -19,5 +19,5 @@ export async function edit(
   article_id: string,
   changes: Partial<Draft>,
 ) {
-  return { article_id, draft: { ...(await articles.load(article_id)), ...changes } };
+  return { article_id, draft: { ...(await articles.load({ article_id })), ...changes } };
 }

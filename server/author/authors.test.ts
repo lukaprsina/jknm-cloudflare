@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { create_articles } from "../article/articles";
 import { edit } from "../article/test-helpers";
+import type { Db } from "../db";
 import { Author, users } from "../db/schema";
 import { create_test_db } from "../db/test-helpers";
 import { create_authors } from "./authors";
@@ -12,19 +13,21 @@ async function setup() {
   return { db, public_changed, authors: create_authors({ db, public_changed }) };
 }
 
+const author_of = (db: Db, id: number) => db.query.Author.findFirst({ where: eq(Author.id, id) });
+
 describe("guest authors", () => {
   test("a guest can be added and renamed", async () => {
-    const { authors } = await setup();
+    const { db, authors } = await setup();
 
-    const guest = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
-    const renamed = await authors.rename_guest({
-      id: guest.id,
-      first_name: "Anja",
+    const { id } = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
+    expect(await author_of(db, id)).toMatchObject({
+      author_type: "guest",
+      first_name: "Ana",
       last_name: "Novak",
     });
 
-    expect(guest).toMatchObject({ author_type: "guest", first_name: "Ana", last_name: "Novak" });
-    expect(renamed).toMatchObject({ id: guest.id, first_name: "Anja" });
+    await authors.rename_guest({ id, first_name: "Anja", last_name: "Novak" });
+    expect(await author_of(db, id)).toMatchObject({ first_name: "Anja", last_name: "Novak" });
   });
 
   test("members are managed by the directory sync, not renamed or deleted here", async () => {
@@ -37,10 +40,9 @@ describe("guest authors", () => {
     await expect(
       authors.rename_guest({ id: member!.id, first_name: "X", last_name: "Y" }),
     ).rejects.toThrow(/guest/i);
-    expect(await authors.delete_guests({ ids: [member!.id] })).toEqual([]);
+    await authors.delete_guests({ ids: [member!.id] });
 
-    const [still] = await db.select().from(Author).where(eq(Author.id, member!.id));
-    expect(still).toMatchObject({ first_name: "Miha" });
+    expect(await author_of(db, member!.id)).toMatchObject({ first_name: "Miha" });
   });
 
   test("deleting guests removes their bylines from articles", async () => {
@@ -49,12 +51,12 @@ describe("guest authors", () => {
     const articles = create_articles({ db, public_changed: () => {} });
     const guest = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
     const draft = await articles.create({ title: "Jama" }, "admin");
-    await articles.save(await edit(articles, draft.id, { author_ids: [guest.id] }));
+    await articles.save(await edit(articles, draft.article_id, { author_ids: [guest.id] }));
 
-    const deleted = await authors.delete_guests({ ids: [guest.id] });
+    await authors.delete_guests({ ids: [guest.id] });
 
-    expect(deleted.map((a) => a.id)).toEqual([guest.id]);
-    expect((await articles.load(draft.id)).author_ids).toEqual([]);
+    expect(await author_of(db, guest.id)).toBeUndefined();
+    expect((await articles.load(draft)).author_ids).toEqual([]);
   });
 });
 
@@ -74,14 +76,14 @@ describe("telling the public cache", () => {
   });
 
   test("a failure there does not lose the rename", async () => {
-    const { authors, public_changed } = await setup();
+    const { db, authors, public_changed } = await setup();
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     public_changed.mockRejectedValue(new Error("cache is down"));
     const { id } = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
 
-    const renamed = await authors.rename_guest({ id, first_name: "Anja", last_name: "Novak" });
+    await authors.rename_guest({ id, first_name: "Anja", last_name: "Novak" });
 
-    expect(renamed.first_name).toBe("Anja");
+    expect(await author_of(db, id)).toMatchObject({ first_name: "Anja" });
     expect(log).toHaveBeenCalled();
     log.mockRestore();
   });

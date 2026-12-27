@@ -16,7 +16,7 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
       const [guest] = await db
         .insert(Author)
         .values({ author_type: "guest", first_name: input.first_name, last_name: input.last_name })
-        .returning();
+        .returning({ id: Author.id });
       if (!guest) throw new Error("Guest was not created");
       return guest;
     },
@@ -27,10 +27,9 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
         .update(Author)
         .set({ first_name: input.first_name, last_name: input.last_name })
         .where(and(eq(Author.id, input.id), eq(Author.author_type, "guest")))
-        .returning();
+        .returning({ id: Author.id });
       if (!guest) throw new Error("Guest author not found");
       await announce();
-      return guest;
     },
 
     /** Removes the guests from every article they are credited on. */
@@ -38,9 +37,8 @@ export function create_authors({ db, public_changed }: { db: Db; public_changed:
       const deleted = await db
         .delete(Author)
         .where(and(eq(Author.author_type, "guest"), inArray(Author.id, input.ids)))
-        .returning();
+        .returning({ id: Author.id });
       if (deleted.length > 0) await announce();
-      return deleted;
     },
   };
 }
