@@ -4,7 +4,12 @@ import { excerpt_of } from "../../lib/excerpt";
 import { media_url, type Crop, type PageMedia } from "../../lib/media-url";
 import { PG_INT_MAX } from "../../lib/legacy-si-paths";
 import { to_public_author, type PublicAuthorView } from "../author/public-shape";
-import { ARTICLE_RELATIONS, find_article_with_relations } from "../article/article-rows";
+import {
+  ARTICLE_RELATIONS,
+  find_article_with_relations,
+  stored_crop,
+  type CropColumns,
+} from "../article/article-rows";
 import type { Db } from "../db";
 import {
   Article,
@@ -100,11 +105,7 @@ const THUMBNAIL_MEDIA_COLUMNS = {
   thumbhash: true,
 } as const;
 
-type ThumbnailRow = {
-  thumbnail_x: number | null;
-  thumbnail_y: number | null;
-  thumbnail_width: number | null;
-  thumbnail_height: number | null;
+type ThumbnailRow = CropColumns & {
   thumbnail_media: {
     id: string;
     ext: string;
@@ -114,20 +115,16 @@ type ThumbnailRow = {
   } | null;
 };
 
-/** Null when there is no thumbnail or it is not an image. The crop columns are all set or all null. */
+/** Null when there is no thumbnail or it is not an image. */
 function thumbnail_of(row: ThumbnailRow): Thumbnail | null {
-  const { thumbnail_media: media, thumbnail_x: x, thumbnail_y: y } = row;
+  const { thumbnail_media: media } = row;
   if (!media || media.width === null || media.height === null) return null;
-  const { thumbnail_width: width, thumbnail_height: height } = row;
   return {
     url: media_url(media),
     width: media.width,
     height: media.height,
     thumbhash: media.thumbhash,
-    crop:
-      x !== null && y !== null && width !== null && height !== null
-        ? { x, y, width, height }
-        : null,
+    crop: stored_crop(row),
   };
 }
 

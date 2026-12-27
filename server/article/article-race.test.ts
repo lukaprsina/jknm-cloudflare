@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { create_postgres_db, POSTGRES_URL, type PostgresDb } from "../db/postgres-test-db";
 import { Article, ArticleSlug, users } from "../db/schema";
 import { create_articles } from "./articles";
+import { edit } from "./test-helpers";
 
 describe.skipIf(!POSTGRES_URL)("two admins at once", () => {
   let postgres: PostgresDb;
@@ -14,8 +15,8 @@ describe.skipIf(!POSTGRES_URL)("two admins at once", () => {
   });
   afterAll(() => postgres?.drop());
 
-  const publish = (article_id: string, title: string) =>
-    articles.publish({ article_id, article: { title }, author_ids: [] });
+  const publish = async (article_id: string, title: string) =>
+    articles.publish(await edit(articles, article_id, { title }));
   const revise = (article_id: string) => articles.create_superseding_draft({ article_id }, "admin");
   async function publish_new(title: string) {
     const draft = await articles.create({ title }, "admin");

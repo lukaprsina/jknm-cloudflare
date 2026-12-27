@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { create_articles } from "../article/articles";
+import { edit } from "../article/test-helpers";
 import { create_authors } from "../author/authors";
 import { run_with_db } from "../db";
 import { Article, users } from "../db/schema";
@@ -39,7 +40,7 @@ async function setup() {
   const authors = create_authors(deps);
   const guest = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
   const { id } = await articles.create({ title: "Jama" }, "admin");
-  await articles.publish({ article_id: id, article: { title: "Jama" }, author_ids: [guest.id] });
+  await articles.publish(await edit(articles, id, { author_ids: [guest.id] }));
   await db.update(Article).set({ legacy_id: 12 }).where(eq(Article.id, id));
   const club_page = await insert_club_page(db, "klub", "Klub");
 
@@ -80,11 +81,7 @@ test("a published club page revision reaches its page", async () => {
   await read_all();
 
   const revision = await articles.create_superseding_draft({ article_id: club_page.id }, "admin");
-  await articles.publish({
-    article_id: revision.id,
-    article: { title: "O klubu" },
-    author_ids: [],
-  });
+  await articles.publish(await edit(articles, revision.id, { title: "O klubu" }));
 
   expect((await read_all()).club_page).toMatchObject({ page: { title: "O klubu" } });
 });

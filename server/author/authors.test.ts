@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { create_articles } from "../article/articles";
+import { edit } from "../article/test-helpers";
 import { Author, users } from "../db/schema";
 import { create_test_db } from "../db/test-helpers";
 import { create_authors } from "./authors";
@@ -48,21 +49,12 @@ describe("guest authors", () => {
     const articles = create_articles({ db, public_changed: () => {} });
     const guest = await authors.add_guest({ first_name: "Ana", last_name: "Novak" });
     const draft = await articles.create({ title: "Jama" }, "admin");
-    await articles.save({
-      article_id: draft.id,
-      article: { title: "Jama" },
-      author_ids: [guest.id],
-    });
+    await articles.save(await edit(articles, draft.id, { author_ids: [guest.id] }));
 
     const deleted = await authors.delete_guests({ ids: [guest.id] });
 
     expect(deleted.map((a) => a.id)).toEqual([guest.id]);
-    const after = await articles.save({
-      article_id: draft.id,
-      article: { title: "Jama" },
-      author_ids: [],
-    });
-    expect(after?.articles_to_authors).toEqual([]);
+    expect((await articles.load(draft.id)).author_ids).toEqual([]);
   });
 });
 

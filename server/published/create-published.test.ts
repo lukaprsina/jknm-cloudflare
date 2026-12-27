@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vite-plus/test";
 import { CONTENT_PAGES } from "../../lib/content-pages";
 import { create_articles } from "../article/articles";
+import { edit } from "../article/test-helpers";
 import { Article, ArticleSlug, Author, users } from "../db/schema";
 import { create_test_db, insert_club_page, insert_media } from "../db/test-helpers";
 import { create_published, type FeedCursor } from "./create-published";
@@ -18,21 +19,19 @@ async function publish(
   { articles }: Setup,
   title: string,
   author_ids: number[] = [],
-  content?: { blocks: { type: string; data: object }[] },
+  content: { blocks: { type: string; data: object }[] } | null = null,
 ) {
   const draft = await articles.create({ title }, "admin");
-  const { article } = await articles.publish({
-    article_id: draft.id,
-    article: { title, content },
-    author_ids,
-  });
+  const { article } = await articles.publish(
+    await edit(articles, draft.id, { content, author_ids }),
+  );
   return article;
 }
 
 /** A published article changes only through a revision. */
 async function retitle({ articles }: Setup, article_id: string, title: string) {
   const { id } = await articles.create_superseding_draft({ article_id }, "admin");
-  await articles.publish({ article_id: id, article: { title }, author_ids: [] });
+  await articles.publish(await edit(articles, id, { title }));
 }
 
 describe("by_slug", () => {
@@ -142,15 +141,12 @@ describe("images", () => {
     const body = await insert_media(ctx.db, { width: 800, height: 600, thumbhash: "AAAA" });
     const cover = await insert_media(ctx.db, { width: 2000, height: 1500, thumbhash: "BBBB" });
     const draft = await ctx.articles.create({ title: "Jama" }, "admin");
-    await ctx.articles.publish({
-      article_id: draft.id,
-      article: {
-        title: "Jama",
+    await ctx.articles.publish(
+      await edit(ctx.articles, draft.id, {
         content: { blocks: [image_block(body.url)] },
-        thumbnail_crop: { image_url: cover.url, unit: "%", x: 10, y: 20, width: 50, height: 28 },
-      },
-      author_ids: [],
-    });
+        thumbnail: { media_id: cover.id, crop: { x: 10, y: 20, width: 50, height: 28 } },
+      }),
+    );
 
     const result = await ctx.published.by_slug("jama");
 
@@ -173,14 +169,11 @@ describe("images", () => {
     const ctx = await setup();
     const cover = await insert_media(ctx.db, { width: 2000, height: 1500 });
     const draft = await ctx.articles.create({ title: "Jama" }, "admin");
-    await ctx.articles.publish({
-      article_id: draft.id,
-      article: {
-        title: "Jama",
-        thumbnail_crop: { image_url: cover.url, unit: "%", x: 0, y: 0, width: 100, height: 56 },
-      },
-      author_ids: [],
-    });
+    await ctx.articles.publish(
+      await edit(ctx.articles, draft.id, {
+        thumbnail: { media_id: cover.id, crop: { x: 0, y: 0, width: 100, height: 56 } },
+      }),
+    );
 
     const { cards } = await ctx.published.feed({ limit: 5 });
 
@@ -197,14 +190,9 @@ describe("images", () => {
     const ctx = await setup();
     const pdf = await insert_media(ctx.db, { ext: "pdf", width: null, height: null });
     const draft = await ctx.articles.create({ title: "Jama" }, "admin");
-    await ctx.articles.publish({
-      article_id: draft.id,
-      article: {
-        title: "Jama",
-        thumbnail_crop: { image_url: pdf.url, unit: "%", x: 0, y: 0, width: 100, height: 56 },
-      },
-      author_ids: [],
-    });
+    await ctx.articles.publish(
+      await edit(ctx.articles, draft.id, { thumbnail: { media_id: pdf.id, crop: null } }),
+    );
 
     const { cards } = await ctx.published.feed({ limit: 5 });
 
@@ -312,11 +300,7 @@ describe("by_legacy_id", () => {
     const ctx = await setup();
     const source = await publish_with_legacy_id(ctx, "Jama", 9);
     const draft = await ctx.articles.create_superseding_draft({ article_id: source.id }, "admin");
-    await ctx.articles.publish({
-      article_id: draft.id,
-      article: { title: "Velika jama" },
-      author_ids: [],
-    });
+    await ctx.articles.publish(await edit(ctx.articles, draft.id, { title: "Velika jama" }));
 
     expect(await ctx.published.by_legacy_id(9)).toEqual({ outcome: "found", slug: "velika-jama" });
   });
