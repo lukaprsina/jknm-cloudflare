@@ -135,7 +135,7 @@ const is_usable_dimension = (value: unknown): value is number =>
  * Turns stored editor content into what the renderer, the table of contents and
  * the excerpt need: inline HTML parsed once, heading ids assigned once, per-block
  * display decisions made. The only code on the site that knows the stored block
- * format; everything else reads the prepared blocks. Pure, so it runs the same wherever it is called.
+ * format (`media_ids_used` searches the content as text). Pure, so it runs the same wherever it is called.
  * `media` is the article's images by media id: an image block takes its size and
  * ThumbHash from its row, and keeps the stored block size only when it has none.
  * Heading ids are the old site's, because relative links such as
@@ -184,7 +184,7 @@ export function prepare_article(
         return {
           type: "list",
           ordered: stored.data.style === "ordered",
-          items: stored.data.items.map(list_item),
+          items: stored.data.items.map(prepare_list_item),
         };
       case "image": {
         const data = stored.data;
@@ -248,9 +248,9 @@ export function prepare_article(
 
 const inline_or_null = (html: string | undefined) => (html ? parse_inline(html) : null);
 
-function list_item(item: StoredListItem): ListItem {
+function prepare_list_item(item: StoredListItem): ListItem {
   if (typeof item === "string") return { children: parse_inline(item), items: [] };
-  return { children: parse_inline(item.content), items: (item.items ?? []).map(list_item) };
+  return { children: parse_inline(item.content), items: (item.items ?? []).map(prepare_list_item) };
 }
 
 // Since 2008 every image came from the old site at ~480px, so small ones are

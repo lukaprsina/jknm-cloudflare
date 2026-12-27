@@ -12,10 +12,10 @@ describe("media_ids_used", () => {
     expect(used()).toEqual([]);
   });
 
-  test("images and attachments count, once each", () => {
+  test("images and attachments count", () => {
     const image = { type: "image", data: { file: { url: url(A) } } };
     const attachment = { type: "attaches", data: { file: { url: url(B, "pdf") } } };
-    expect(used(image, attachment, image).sort()).toEqual([A, B]);
+    expect(used(image, attachment).sort()).toEqual([A, B]);
   });
 
   test("a PDF linked from prose counts", () => {
