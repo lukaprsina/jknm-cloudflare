@@ -1,4 +1,4 @@
-import { UsersIcon } from "lucide-react";
+import UsersIcon from "lucide-react/icons/users";
 import { CLUB_NAME, INTRANET_URL, SOCIAL_LINKS } from "@/lib/club";
 import { CONTENT_PAGES } from "@/lib/content-pages";
 import { cn } from "@/lib/utils";

@@ -1,4 +1,5 @@
-import { MailIcon, PhoneIcon } from "lucide-react";
+import MailIcon from "lucide-react/icons/mail";
+import PhoneIcon from "lucide-react/icons/phone";
 import Link from "next/link";
 import { CLUB, SOCIAL_LINKS } from "@/lib/club";
 import { cn } from "@/lib/utils";

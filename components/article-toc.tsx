@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import ChevronDownIcon from "lucide-react/icons/chevron-down";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { use_active_headings } from "@/components/use-active-headings";
 import type { Heading } from "@/lib/prepare-article";

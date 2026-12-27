@@ -8,6 +8,13 @@ import { imagesOptimizer } from "@vinext/cloudflare/images/images-optimizer";
 // Vitest sets VITEST. The framework build owns JSX and `@/` resolution, so these are test-only.
 const under_test = Boolean(process.env.VITEST);
 
+// vinext can't rewrite imports from lucide's index (it reads the CommonJS build and finds no exports),
+// so one icon loads all of them: thousands of modules on every dev server start.
+const no_lucide_index = {
+  name: "lucide-react",
+  message: 'Import the icon itself: import XIcon from "lucide-react/icons/x".',
+};
+
 export default defineConfig({
   staged: {
     "*": "vp check --fix",
@@ -15,7 +22,10 @@ export default defineConfig({
   fmt: {},
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
-    rules: { "vite-plus/prefer-vite-plus-imports": "error" },
+    rules: {
+      "vite-plus/prefer-vite-plus-imports": "error",
+      "no-restricted-imports": ["error", { paths: [no_lucide_index] }],
+    },
     options: { typeAware: true, typeCheck: true },
     overrides: [
       {
@@ -26,7 +36,9 @@ export default defineConfig({
           "no-restricted-imports": [
             "error",
             {
+              // This list replaces the general one above for these files.
               paths: [
+                no_lucide_index,
                 {
                   name: "@/server/auth/session",
                   message: "Public routes are session-free (ADR-0001).",
@@ -52,6 +64,9 @@ export default defineConfig({
   // (tsconfig keeps it as `preserve` for the framework build).
   resolve: under_test ? { tsconfigPaths: true } : undefined,
   oxc: under_test ? { jsx: { runtime: "automatic" } } : undefined,
+  // Vite watches every file under the root, registering them one by one. The reference repos are
+  // most of those files, and on Windows that alone blocked startup for most of a minute.
+  server: { watch: { ignored: ["**/.references/**"] } },
   // vinext/Cloudflare plugins need workerd; unit tests run in plain Node.
   plugins: lazyPlugins(() =>
     under_test
